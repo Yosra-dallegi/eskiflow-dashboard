@@ -256,7 +256,7 @@ export default function App() {
     if (!isGlobal) {
       const cdz = CDZ_LIST.find((c) => c?.email && c.email.toLowerCase() === modeLower);
       if (cdz) {
-        setFilterChefs([cdz.name]);
+        setFilterChefs([cdz.name.trim().toUpperCase()]);
         setZChefs([]);
       } else {
         setFilterChefs([]);
@@ -529,7 +529,7 @@ export default function App() {
       setFilterChefs([]);
     } else {
       const cdz = CDZ_LIST.find((c) => c?.email && c.email.toLowerCase() === (accessMode || '').toLowerCase());
-      setFilterChefs(cdz ? [cdz.name] : []);
+      setFilterChefs(cdz ? [cdz.name.trim().toUpperCase()] : []);
     }
     setFilterSuperviseurs([]);
     setFilterCdrs([]);
@@ -562,8 +562,8 @@ export default function App() {
     const filtreClient = filterCaMin !== '' || filterCaMax !== '' || filterFid !== '';
 
     return scopedTasks.filter((t) => {
-      if (filterChefs.length > 0 && !filterChefs.includes(t.chef)) return false;
-      if (filterSuperviseurs.length > 0 && !filterSuperviseurs.includes(String(t.superviseur || '').trim())) return false;
+      if (filterChefs.length > 0 && !filterChefs.some((c) => c.trim().toLowerCase() === (t.chef || '').trim().toLowerCase())) return false;
+      if (filterSuperviseurs.length > 0 && !filterSuperviseurs.some((s) => s.trim().toLowerCase() === String(t.superviseur || '').trim().toLowerCase())) return false;
       if (filterCdrs.length > 0 && !filterCdrs.includes(t.cdr)) return false;
       if (filterTitres.length > 0 && !filterTitres.includes(t.titre)) return false;
       if (filterEtats.length > 0 && !filterEtats.includes(t.etat || '')) return false;

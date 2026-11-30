@@ -666,13 +666,14 @@ export function isRecordAuthorizedForCdz(
   const cdz = CDZ_LIST.find((c) => c.email.toLowerCase() === em);
   const supProfile = getSupervisorProfile(em);
 
-  // 4.bis : Si c'est un Superviseur (SUP), restreindre exclusivement à ses prévendeurs / son périmètre
+  // 4.bis : Si c'est un Superviseur (SUP), restreindre à son périmètre CDZ
   if (supProfile && (!allowedEmails || allowedEmails.length === 0)) {
     const supVariants = [
       em,
       supProfile.nom.toLowerCase(),
       ...supProfile.nomVariants.map((v) => v.toLowerCase())
     ];
+    const cdzNameLower = supProfile.cdzName.toLowerCase();
 
     // Trouver les membres ou PRV associés à ce superviseur
     CDZ_LIST.forEach((c) => {
@@ -687,22 +688,40 @@ export function isRecordAuthorizedForCdz(
     // 1. Frigos : rattachement direct par email du superviseur
     if (record.emailSup && record.emailSup.trim().toLowerCase() === em) return true;
 
-    // 2. Périmètre sectoriel du superviseur (Tâches et Frigos de sa zone)
+    // 2. Tâche appartenant à la zone CDZ du superviseur (par chefZone)
+    if (record.chefZone) {
+      const cz = record.chefZone.trim().toLowerCase();
+      if (cz === cdzNameLower || cz.includes(cdzNameLower) || cdzNameLower.includes(cz)) return true;
+      // Vérifier via la table SUPERVISOR_TO_CDZ
+      const match = getCdzForSupervisor(record.chefZone);
+      if (match && match.cdzEmail.toLowerCase() === supProfile.cdzEmail.toLowerCase()) return true;
+    }
+
+    // 3. Périmètre sectoriel du superviseur (colonne superviseur)
     if (record.superviseur) {
       const sup = record.superviseur.trim().toLowerCase();
       if (supVariants.some((v) => sup.includes(v) || v.includes(sup))) return true;
     }
 
-    // 3. Tâches créées par le superviseur lui-même si non rattachées
+    // 4. Tâches réalisées par ce superviseur (colonne realisePar)
+    if (record.realisePar) {
+      const rp = record.realisePar.trim().toLowerCase();
+      if (rp === em || supVariants.some((v) => rp.includes(v) || v.includes(rp))) return true;
+    }
+
+    // 5. Tâches créées par le superviseur lui-même
     if (record.demandeur) {
       const dem = record.demandeur.trim().toLowerCase();
       if (dem === em || supVariants.some((v) => dem.includes(v) || v.includes(dem))) return true;
     }
 
+    // 6. Visiteur email direct
+    if (record.visiteurEmail && record.visiteurEmail.trim().toLowerCase() === em) return true;
+
     return false;
   }
 
-  // 4.ter : Si c'est un Chef de Zone (CDZ), isoler STRICTEMENT à sa propre zone géographique
+  // 4.ter : Si c'est un Chef de Zone (CDZ), isoler à sa propre zone géographique
   if (cdz) {
     const cdzNames = [
       cdz.name.toLowerCase(),
@@ -713,6 +732,9 @@ export function isRecordAuthorizedForCdz(
     // 0. Frigos : email CDZ direct
     if (record.emailCdz && record.emailCdz.trim().toLowerCase() === em) return true;
 
+    // 0b. Visiteur email direct
+    if (record.visiteurEmail && record.visiteurEmail.trim().toLowerCase() === em) return true;
+
     // 1. Vérification par chefZone (Tâches & Frigos de sa zone)
     if (record.chefZone) {
       const cz = record.chefZone.trim().toLowerCase();
@@ -720,7 +742,7 @@ export function isRecordAuthorizedForCdz(
       const match = getCdzForSupervisor(record.chefZone);
       if (match) {
         if (match.cdzEmail.toLowerCase() === em || cdzNames.some((n) => match.cdzName.toLowerCase() === n)) return true;
-        return false; // Affecté à un autre CDZ -> exclusion formelle
+        // Affecté à un autre CDZ -> continuer les autres vérifications (ne pas retourner false ici)
       }
     }
 
@@ -729,10 +751,24 @@ export function isRecordAuthorizedForCdz(
       const sup = record.superviseur.trim().toLowerCase();
       if (cdzSups.some((s) => sup === s || sup.includes(s) || s.includes(sup))) return true;
       const match = getCdzForSupervisor(record.superviseur);
-      if (match) {
-        if (match.cdzEmail.toLowerCase() === em || cdzNames.some((n) => match.cdzName.toLowerCase() === n)) return true;
-        return false; // Superviseur d'un autre CDZ -> exclusion formelle
-      }
+      if (match && (match.cdzEmail.toLowerCase() === em || cdzNames.some((n) => match.cdzName.toLowerCase() === n))) return true;
+    }
+
+    // 3. Tâches réalisées par un membre de la zone CDZ (colonne realisePar)
+    if (record.realisePar) {
+      const rp = record.realisePar.trim().toLowerCase();
+      if (rp === em) return true;
+      if (cdzNames.some((n) => rp.includes(n) || n.includes(rp))) return true;
+      if (cdzSups.some((s) => rp.includes(s) || s.includes(rp))) return true;
+      // Vérifier si realisePar est un email d'un membre de l'équipe CDZ
+      if (cdz.teamEmails.some((te) => te.toLowerCase() === rp)) return true;
+    }
+
+    // 4. Tâches créées par le CDZ ou un de ses membres (colonne demandeur)
+    if (record.demandeur) {
+      const dem = record.demandeur.trim().toLowerCase();
+      if (dem === em) return true;
+      if (cdzNames.some((n) => dem.includes(n) || n.includes(dem))) return true;
     }
 
     return false;
