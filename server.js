@@ -152,9 +152,9 @@ async function downloadDriveFileBuffer(fileId        , authHeader         , gid 
       : `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${Date.now()}`;
     
     // Essayer sans Authorization d'abord car les documents publics renvoient 401 si un token non-Google est transmis
-    let exportRes = await fetch(exportUrl, { headers: publicHeaders, redirect: 'follow' });
+    let exportRes = await fetch(exportUrl, { headers: publicHeaders, redirect: 'follow', signal: AbortSignal.timeout(25000) });
     if (!exportRes.ok && authHeader) {
-      exportRes = await fetch(exportUrl, { headers: authHeaders, redirect: 'follow' });
+      exportRes = await fetch(exportUrl, { headers: authHeaders, redirect: 'follow', signal: AbortSignal.timeout(25000) });
     }
     if (exportRes.ok) {
       const expArr = await exportRes.arrayBuffer();
@@ -447,37 +447,42 @@ function writeJsonFile(filePath        , data     ) {
 // Cache mémoire pour l'index clients afin d'éviter de re-télécharger/re-parser le gros classeur à chaque requête
 let memoizedClientsIndex                             = null;
 let lastClientsIndexLoad = 0;
-const CLIENTS_CACHE_TTL = 60 * 60 * 1000; // 1 heure
+const CLIENTS_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 
-async function loadClientsIndex(clientsFileId        , authHeader         )                                                                                                    {
+async function loadClientsIndex(clientsFileId        , authHeader         , forceRefresh = false)                                                                                                                        {
   const startClients = Date.now();
   let clientErrorMsg                = null;
   let clientsIndex                      = {};
+  let sourceUsed = '';
   const cacheClientPath = path.resolve(__dirname, 'public/data/clients_base_cache.xlsx');
 
-  const isClientsCacheFresh = memoizedClientsIndex && (Date.now() - lastClientsIndexLoad < CLIENTS_CACHE_TTL);
+  const isClientsCacheFresh = !forceRefresh && memoizedClientsIndex && (Date.now() - lastClientsIndexLoad < CLIENTS_CACHE_TTL);
   if (isClientsCacheFresh) {
     clientsIndex = memoizedClientsIndex ;
+    sourceUsed = `Google Sheet (${clientsFileId} - mémoire)`;
   } else {
     let clientBuffer                = null;
-    if (fs.existsSync(cacheClientPath)) {
+    // Priorité 1 : Téléchargement LIVE depuis le Google Sheet Base Clients
+    try {
+      clientBuffer = await downloadDriveFileBuffer(clientsFileId, authHeader);
+      if (clientBuffer && clientBuffer.length > 5000) {
+        sourceUsed = `Google Sheet live (${clientsFileId})`;
+        try {
+          fs.mkdirSync(path.dirname(cacheClientPath), { recursive: true });
+          fs.writeFileSync(cacheClientPath, clientBuffer);
+        } catch {}
+      }
+    } catch (err     ) {
+      clientErrorMsg = err.message;
+      console.warn('Erreur téléchargement Drive base clients, repli cache local:', err.message);
+    }
+
+    // Priorité 2 (Repli uniquement si Google Drive est inaccessible) : Fichier local de cache
+    if (!clientBuffer && fs.existsSync(cacheClientPath)) {
       try {
         clientBuffer = fs.readFileSync(cacheClientPath);
+        sourceUsed = 'Cache local Base Clients (repli)';
       } catch {}
-    }
-    if (!clientBuffer) {
-      try {
-        clientBuffer = await downloadDriveFileBuffer(clientsFileId, authHeader);
-        if (clientBuffer && clientBuffer.length > 5000) {
-          try {
-            fs.mkdirSync(path.dirname(cacheClientPath), { recursive: true });
-            fs.writeFileSync(cacheClientPath, clientBuffer);
-          } catch {}
-        }
-      } catch (err     ) {
-        clientErrorMsg = err.message;
-        console.warn('Erreur téléchargement Drive base clients:', err.message);
-      }
     }
 
     if (clientBuffer) {
@@ -553,7 +558,7 @@ async function loadClientsIndex(clientsFileId        , authHeader         )     
     }
   }
 
-  return { clientsIndex, clientErrorMsg, durationMs: Date.now() - startClients };
+  return { clientsIndex, clientErrorMsg, durationMs: Date.now() - startClients, sourceUsed };
 }
 
 // API endpoint: Automatic Google Drive synchronisation (supports overview/tasks, frigos, visites, and realisation)
@@ -583,7 +588,8 @@ app.get('/api/sync-drive', async (req         , res          ) => {
 
       const savedConfig = readJsonFile                     (CONFIG_FILE, {});
       const clientsFileId = (req.query.clientsFileId          ) || savedConfig.clientsFileId || CONFIG_DRIVE.CLIENTS_FILE_ID;
-      const { clientsIndex } = await loadClientsIndex(clientsFileId, authHeader);
+      const forceClients = req.query.force === '1' || req.query.force === 'true';
+      const { clientsIndex, sourceUsed: clientsSourceUsed } = await loadClientsIndex(clientsFileId, authHeader, forceClients);
 
       // Liste dédupliquée des clients de la Base Clients
       const seenCodes = new Set        ();
@@ -746,7 +752,7 @@ app.get('/api/sync-drive', async (req         , res          ) => {
       return res.json({
         success: true,
         type: 'visites',
-        source: visiteSourceUsed,
+        source: `${clientsSourceUsed || 'Base Clients'} + ${visiteSourceUsed}`,
         totalVisites: visites.length,
         totalClients: uniqueClients.length,
         maj: majStr,

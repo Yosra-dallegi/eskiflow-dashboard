@@ -332,7 +332,8 @@ export default function App() {
     const cleanEmail = userEmail.trim().toLowerCase();
     setIsSyncingVisites(true);
     try {
-      const res = await fetch(`/api/sync-drive?type=visites&userEmail=${encodeURIComponent(cleanEmail)}&_t=${Date.now()}`, {
+      const forceParam = showFeedback ? '&force=1' : '';
+      const res = await fetch(`/api/sync-drive?type=visites&userEmail=${encodeURIComponent(cleanEmail)}${forceParam}&_t=${Date.now()}`, {
         headers: { 'x-user-email': cleanEmail }
       });
       const data = await res.json();
