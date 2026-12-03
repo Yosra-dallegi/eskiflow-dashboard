@@ -1,4 +1,4 @@
-import { TaskItem, RealisationData, FrigoData, VisiteItem } from '../types/task';
+import { TaskItem, RealisationData, FrigoData, VisiteItem, VisiteData } from '../types/task';
 
 // IndexedDB Helper for high-volume data (e.g. 7,122+ frigos, tens of thousands of rows)
 const DB_NAME = 'EskimoPanameDB';
@@ -120,6 +120,21 @@ export const storageService = {
 
   async loadVisites(): Promise<VisiteItem[] | null> {
     return await idbGet<VisiteItem[]>(VISITES_KEY);
+  },
+
+  async saveVisitesData(data: VisiteData) {
+    await idbSet('eskimo_paname_visites_reconcil', data);
+  },
+
+  async loadVisitesData(): Promise<VisiteData | null> {
+    return await idbGet<VisiteData>('eskimo_paname_visites_reconcil');
+  },
+
+  async clearVisitesData() {
+    try {
+      await idbSet('eskimo_paname_visites_reconcil', null);
+      await idbSet(VISITES_KEY, null);
+    } catch {}
   },
 
   saveAccessMode(mode: string) {

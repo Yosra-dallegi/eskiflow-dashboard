@@ -1,14 +1,17 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { SlidersHorizontal, ChevronDown, Filter } from 'lucide-react';
-import { TaskItem, FrigoData } from './types/task';
+import { TaskItem, FrigoData, FrigoItem, VisiteData } from './types/task';
 import { INITIAL_TASKS, INITIAL_FRIGOS } from './data/mockData';
 import { 
   CDZ_LIST, 
   ALL_COLLABORATORS,
+  EMAIL_TO_NAME,
   CdzPermissions, 
   DEFAULT_CDZ_PERMISSIONS, 
   DEFAULT_MANAGERS, 
   ManagerUser, 
+  CONFIDENTIEL_VISITE_EMAILS,
+  isVisitesConfidentialAuthorized,
   isModuleAllowed, 
   getAuthorizedTeamEmails,
   isUserAuthorized,
@@ -22,6 +25,7 @@ import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { OverviewTab } from './components/OverviewTab';
 import { FrigosTab } from './components/FrigosTab';
+import { VisitesTab } from './components/VisitesTab';
 import { AccessControlModal } from './components/AccessControlModal';
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
 import { LoginScreen } from './components/LoginScreen';
@@ -106,13 +110,17 @@ function normalizeFrigo(f: FrigoItem): FrigoItem {
 export default function App() {
   const { hasUpdate, applyUpdate, dismissUpdate } = useAppUpdate();
 
-  // Mode actif : 'pOverview' (Tâches) ou 'pFrigos' (Frigos)
+  // Mode actif : 'pOverview' (Tâches), 'pFrigos' (Frigos) ou 'pVisites' (Confidentiel 3 comptes)
   // Prise en charge automatique des liens AppSheet (?view=tasks ou ?view=frigos)
-  const [activeTab, setActiveTab] = useState<'pOverview' | 'pFrigos'>(() => {
+  const [activeTab, setActiveTab] = useState<'pOverview' | 'pFrigos' | 'pVisites'>(() => {
     if (typeof window !== 'undefined') {
       try {
         const params = new URLSearchParams(window.location.search);
         const view = (params.get('view') || params.get('tab') || '').toLowerCase();
+        const urlUser = (params.get('user') || params.get('login') || params.get('auth') || params.get('email') || storageService.loadAccessMode() || '').toLowerCase();
+        if (view.includes('visite') && isVisitesConfidentialAuthorized(urlUser)) {
+          return 'pVisites';
+        }
         if (view.includes('frigo') || view === 'freezers') {
           return 'pFrigos';
         }
@@ -124,6 +132,8 @@ export default function App() {
   // Datasets
   const [tasks, setTasks] = useState<TaskItem[]>(() => computeTaskFields(INITIAL_TASKS));
   const [frigoData, setFrigoData] = useState<FrigoData>(INITIAL_FRIGOS);
+  const [visiteData, setVisiteData] = useState<VisiteData>({ visites: [], clients: [], maj: '' });
+  const [isSyncingVisites, setIsSyncingVisites] = useState<boolean>(false);
 
   // Mode d'accès : 'MANAGER' (tout voir) ou email d'un collaborateur
   // Prise en charge automatique des liens magiques partagés (?user=... ou ?login=... ou ?auth=...)
@@ -169,7 +179,9 @@ export default function App() {
           }
         }
         const view = (params.get('view') || params.get('tab') || '').toLowerCase();
-        if (view.includes('frigo') && activeTab !== 'pFrigos') {
+        if (view.includes('visite') && isVisitesConfidentialAuthorized(accessMode) && activeTab !== 'pVisites') {
+          setActiveTab('pVisites');
+        } else if (view.includes('frigo') && activeTab !== 'pFrigos') {
           setActiveTab('pFrigos');
         } else if ((view === 'tasks' || view === 'taches' || view === 'overview') && activeTab !== 'pOverview') {
           setActiveTab('pOverview');
@@ -183,6 +195,8 @@ export default function App() {
   const isAdmin = ADMIN_EMAILS.includes((accessMode || '').toLowerCase());
   // Export réservé à l'admin uniquement
   const canExport = isAdmin;
+  // Accès strictement confidentiel au module Visites Clients (Sofiene Gafsi, Oubaiedallah, Yosra Dallegi uniquement)
+  const canAccessVisites = useMemo(() => isVisitesConfidentialAuthorized(accessMode), [accessMode]);
 
   // Est-ce un accès à 360° total (sans restriction de données) ?
   const isGlobalUser = useMemo(() => {
@@ -283,22 +297,92 @@ export default function App() {
       if (perms) setCdzPermissions(perms);
     });
     storageService.fetchManagersList().then((mgrs) => {
-      if (mgrs) setManagersList(mgrs);
+      if (mgrs) {
+        const merged = [...mgrs];
+        DEFAULT_MANAGERS.forEach((dm) => {
+          if (!merged.some((m) => m?.email && m.email.toLowerCase() === dm.email.toLowerCase())) {
+            merged.push(dm);
+          }
+        });
+        setManagersList(merged);
+      }
     });
   }, []);
 
-  // Garde-fou automatique : si un utilisateur a des vues restreintes, forcer l'accès uniquement à ses modules autorisés
+  // Garde-fou automatique : si un utilisateur a des vues restreintes ou n'est pas autorisé sur pVisites
   useEffect(() => {
+    if (activeTab === 'pVisites' && !canAccessVisites) {
+      setActiveTab('pOverview');
+      return;
+    }
     if (!isAdmin && accessMode) {
       const em = accessMode.trim().toLowerCase();
       const perms = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
       if (perms && Array.isArray(perms.allowedModules) && perms.allowedModules.length > 0) {
-        if (!perms.allowedModules.includes(activeTab)) {
-          setActiveTab(perms.allowedModules[0] || 'pOverview');
+        if (!perms.allowedModules.includes(activeTab as any) && !(activeTab === 'pVisites' && canAccessVisites)) {
+          setActiveTab((perms.allowedModules[0] as any) || 'pOverview');
         }
       }
     }
-  }, [accessMode, isAdmin, cdzPermissions, activeTab]);
+  }, [accessMode, isAdmin, cdzPermissions, activeTab, canAccessVisites]);
+
+  // Fonction de synchronisation confidentielle des Visites Clients (uniquement pour les 3 comptes autorisés)
+  const syncVisitesFromServer = async (userEmail: string, showFeedback = false) => {
+    if (!isVisitesConfidentialAuthorized(userEmail)) return;
+    const cleanEmail = userEmail.trim().toLowerCase();
+    setIsSyncingVisites(true);
+    try {
+      const res = await fetch(`/api/sync-drive?type=visites&userEmail=${encodeURIComponent(cleanEmail)}&_t=${Date.now()}`, {
+        headers: { 'x-user-email': cleanEmail }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Erreur synchronisation Visites Clients.');
+      }
+      const nextVisData: VisiteData = {
+        visites: data.visites || [],
+        clients: data.clients || [],
+        maj: data.maj || '',
+        totalVisites: data.totalVisites,
+        totalClients: data.totalClients
+      };
+      setVisiteData(nextVisData);
+      await storageService.saveVisitesData(nextVisData);
+      if (showFeedback) {
+        setSyncFeedback({
+          type: 'success',
+          message: `Visites synchronisées : ${(nextVisData.visites.length).toLocaleString('fr-FR')} visites rapprochées avec ${(nextVisData.clients.length).toLocaleString('fr-FR')} clients Base.`
+        });
+        setTimeout(() => setSyncFeedback(null), 8000);
+      }
+    } catch (err: any) {
+      if (showFeedback) {
+        setSyncFeedback({ type: 'error', message: err.message });
+        setTimeout(() => setSyncFeedback(null), 8000);
+      }
+    } finally {
+      setIsSyncingVisites(false);
+    }
+  };
+
+  // Chargement des données confidentielles Visites Clients uniquement si l'utilisateur fait partie des 3 autorisés
+  useEffect(() => {
+    if (!canAccessVisites) {
+      setVisiteData({ visites: [], clients: [], maj: '' });
+      storageService.clearVisitesData();
+      return;
+    }
+    let cancelled = false;
+    storageService.loadVisitesData().then((cached) => {
+      if (!cancelled && cached && (cached.visites?.length > 0 || cached.clients?.length > 0)) {
+        setVisiteData(cached);
+      }
+    });
+    syncVisitesFromServer(accessMode, false);
+    return () => {
+      cancelled = true;
+    };
+  }, [canAccessVisites, accessMode]);
 
   // Chargement exhaustif des données : IndexedDB + Serveur / Cache statique (10 000+ tâches et 7 100+ frigos)
   useEffect(() => {
@@ -482,6 +566,18 @@ export default function App() {
   const [zRisques, setZRisques] = useState<string[]>([]);
   const [zActions, setZActions] = useState<string[]>([]);
 
+  // Visites Confidentielles Filters (Rapprochement Base Client)
+  const [vDateFrom, setVDateFrom] = useState<string>('');
+  const [vDateTo, setVDateTo] = useState<string>('');
+  const [vChefs, setVChefs] = useState<string[]>([]);
+  const [vCdrs, setVCdrs] = useState<string[]>([]);
+  const [vReps, setVReps] = useState<string[]>([]);
+  const [vStatutsClient, setVStatutsClient] = useState<string[]>([]);
+  const [vClasses, setVClasses] = useState<string[]>([]);
+  const [vConformites, setVConformites] = useState<string[]>([]);
+  const [vVisiteurs, setVVisiteurs] = useState<string[]>([]);
+  const [vSearch, setVSearch] = useState<string>('');
+
   // Unique options for Overview filters
   const uniqueChefs = useMemo(() => {
     return Array.from(new Set(scopedTasks.map((t) => t.chef).filter(Boolean))).sort();
@@ -523,6 +619,42 @@ export default function App() {
   const uniqueFrzRisques = useMemo(() => uniqueFrzProp('risque'), [scopedFrigos]);
   const uniqueFrzActions = useMemo(() => uniqueFrzProp('actions'), [scopedFrigos]);
 
+  // Unique options for Visites Confidentielles
+  const uniqueVisChefs = useMemo(() => {
+    const s = new Set<string>();
+    (visiteData.clients || []).forEach((c) => {
+      const raw = (c.chef || '').trim();
+      const match = getCdzForSupervisor(raw);
+      s.add(match ? match.cdzName : raw || '— Non rattaché —');
+    });
+    return Array.from(s).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [visiteData.clients]);
+
+  const uniqueVisCdrs = useMemo(() => {
+    return Array.from(new Set((visiteData.clients || []).map((c) => String(c.cdr || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [visiteData.clients]);
+
+  const uniqueVisReps = useMemo(() => {
+    return Array.from(new Set((visiteData.clients || []).map((c) => String(c.repr || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [visiteData.clients]);
+
+  const uniqueVisStatutsClient = useMemo(() => {
+    return Array.from(new Set((visiteData.clients || []).map((c) => String(c.statut || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [visiteData.clients]);
+
+  const uniqueVisClasses = useMemo(() => {
+    return Array.from(new Set((visiteData.clients || []).map((c) => String(c.classe || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [visiteData.clients]);
+
+  const uniqueVisVisiteurs = useMemo(() => {
+    const s = new Set<string>();
+    (visiteData.visites || []).forEach((v) => {
+      const em = (v.visiteurEmail || '').trim().toLowerCase();
+      if (em) s.add(EMAIL_TO_NAME[em] || v.visiteurNom || em);
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [visiteData.visites]);
+
   // Reset Filters Handlers
   const handleResetOverview = () => {
     if (isManager || isAdmin) {
@@ -554,6 +686,19 @@ export default function App() {
     setZChefs([]);
     setZRisques([]);
     setZActions([]);
+  };
+
+  const handleResetVisites = () => {
+    setVDateFrom('');
+    setVDateTo('');
+    setVChefs([]);
+    setVCdrs([]);
+    setVReps([]);
+    setVStatutsClient([]);
+    setVClasses([]);
+    setVConformites([]);
+    setVVisiteurs([]);
+    setVSearch('');
   };
 
   // Filtered Tasks (supporte 10 000+ tâches sans les tronquer)
@@ -633,12 +778,18 @@ export default function App() {
       count += zChefs.length;
       count += zRisques.length;
       count += zActions.length;
+    } else if (activeTab === 'pVisites') {
+      if (vDateFrom) count++;
+      if (vDateTo) count++;
+      if (vSearch) count++;
+      count += vChefs.length + vCdrs.length + vReps.length + vStatutsClient.length + vClasses.length + vConformites.length + vVisiteurs.length;
     }
     return count;
   }, [
     activeTab, filterChefs, filterSuperviseurs, filterCdrs, filterTitres, filterEtats, filterDemandeurs, filterFid,
     filterFrom, filterTo, filterCaMin, filterCaMax, filterSearch,
-    zSerial, zStatuts, zAnnees, zContrats, zReps, zSups, zChefs, zRisques, zActions
+    zSerial, zStatuts, zAnnees, zContrats, zReps, zSups, zChefs, zRisques, zActions,
+    vDateFrom, vDateTo, vSearch, vChefs, vCdrs, vReps, vStatutsClient, vClasses, vConformites, vVisiteurs
   ]);
 
   // Consultation modal handler
@@ -659,6 +810,10 @@ export default function App() {
   };
 
   const handleRefresh = async () => {
+    if (activeTab === 'pVisites' && canAccessVisites) {
+      await syncVisitesFromServer(accessMode, true);
+      return;
+    }
     setIsSyncingDrive(true);
     setSyncFeedback(null);
     try {
@@ -745,6 +900,7 @@ export default function App() {
     const lower = (email || '').toLowerCase().trim();
     if (!lower) return false;
     if (ADMIN_EMAILS.includes(lower)) return true;
+    if (CONFIDENTIEL_VISITE_EMAILS.includes(lower)) return true;
     if ((managersList || []).some((m) => m?.email && m.email.toLowerCase() === lower)) return true;
     if (CDZ_LIST.some((c) => c?.email && c.email.toLowerCase() === lower)) return true;
     if (SUPERVISOR_PROFILES.some((s) => s.email.toLowerCase() === lower)) return true;
@@ -776,8 +932,104 @@ export default function App() {
     );
   }
 
+  const isVisitesView = activeTab === 'pVisites' && canAccessVisites;
+
+  const sidebarProps = {
+    activeTab,
+    filterChefs,
+    setFilterChefs,
+    uniqueChefs,
+    filterSuperviseurs,
+    setFilterSuperviseurs,
+    uniqueSuperviseurs,
+    filterCdrs,
+    setFilterCdrs,
+    uniqueCdrs,
+    filterTitres,
+    setFilterTitres,
+    uniqueTitres,
+    filterEtats,
+    setFilterEtats,
+    filterDemandeurs,
+    setFilterDemandeurs,
+    uniqueDemandeurs,
+    filterFid,
+    setFilterFid,
+    filterFrom,
+    setFilterFrom,
+    filterTo,
+    setFilterTo,
+    filterCaMin,
+    setFilterCaMin,
+    filterCaMax,
+    setFilterCaMax,
+    filterSearch,
+    setFilterSearch,
+    onResetOverview: handleResetOverview,
+    zSerial,
+    setZSerial,
+    zStatuts,
+    setZStatuts,
+    uniqueFrzStatuts,
+    zAnnees,
+    setZAnnees,
+    uniqueFrzAnnees,
+    zContrats,
+    setZContrats,
+    uniqueFrzContrats,
+    zReps,
+    setZReps,
+    uniqueFrzReps,
+    zSups,
+    setZSups,
+    uniqueFrzSups,
+    zChefs,
+    setZChefs,
+    uniqueFrzChefs,
+    zRisques,
+    setZRisques,
+    uniqueFrzRisques,
+    zActions,
+    setZActions,
+    uniqueFrzActions,
+    onResetFrigos: handleResetFrigos,
+    vDateFrom,
+    setVDateFrom,
+    vDateTo,
+    setVDateTo,
+    vChefs,
+    setVChefs,
+    uniqueVisChefs,
+    vCdrs,
+    setVCdrs,
+    uniqueVisCdrs,
+    vReps,
+    setVReps,
+    uniqueVisReps,
+    vStatutsClient,
+    setVStatutsClient,
+    uniqueVisStatutsClient,
+    vClasses,
+    setVClasses,
+    uniqueVisClasses,
+    vConformites,
+    setVConformites,
+    vVisiteurs,
+    setVVisiteurs,
+    uniqueVisVisiteurs,
+    vSearch,
+    setVSearch,
+    onResetVisites: handleResetVisites
+  };
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-100 via-blue-50/70 to-indigo-50/50 text-[#14213D] font-sans antialiased p-2.5 sm:p-5 pb-24 md:pb-8">
+    <div
+      className={`min-h-screen font-sans antialiased p-2.5 sm:p-5 pb-24 md:pb-8 ${
+        isVisitesView
+          ? 'bg-gradient-to-br from-[#F4EAE0] via-[#EDE0D3] to-[#E5D3C2] text-[#231B16]'
+          : 'bg-gradient-to-br from-slate-100 via-blue-50/70 to-indigo-50/50 text-[#14213D]'
+      }`}
+    >
       {/* Notification de mise à jour */}
       <UpdateNotificationBanner
         hasUpdate={hasUpdate}
@@ -793,6 +1045,7 @@ export default function App() {
           accessMode={accessMode}
           onAccessModeChange={handleAccessModeChange}
           managersList={managersList}
+          canAccessVisites={canAccessVisites}
           allowedModules={
             (() => {
               if (isAdmin) return undefined;
@@ -812,7 +1065,7 @@ export default function App() {
           onOpenAccessControl={isAdmin ? () => setIsAccessModalOpen(true) : undefined}
           onOpenAppSheetLinks={isAdmin ? () => setIsAppSheetLinksOpen(true) : undefined}
           isAutonome={true}
-          isRefreshing={isSyncingDrive}
+          isRefreshing={isSyncingDrive || isSyncingVisites}
           hasUpdate={hasUpdate}
           onApplyUpdate={applyUpdate}
           isAdmin={isAdmin}
@@ -871,66 +1124,7 @@ export default function App() {
 
           {isMobileFiltersOpen && (
             <div className="mt-2.5 animate-in fade-in slide-in-from-top-2 duration-200">
-              <Sidebar
-                activeTab={activeTab}
-                filterChefs={filterChefs}
-                setFilterChefs={setFilterChefs}
-                uniqueChefs={uniqueChefs}
-                filterSuperviseurs={filterSuperviseurs}
-                setFilterSuperviseurs={setFilterSuperviseurs}
-                uniqueSuperviseurs={uniqueSuperviseurs}
-                filterCdrs={filterCdrs}
-                setFilterCdrs={setFilterCdrs}
-                uniqueCdrs={uniqueCdrs}
-                filterTitres={filterTitres}
-                setFilterTitres={setFilterTitres}
-                uniqueTitres={uniqueTitres}
-                filterEtats={filterEtats}
-                setFilterEtats={setFilterEtats}
-                filterDemandeurs={filterDemandeurs}
-                setFilterDemandeurs={setFilterDemandeurs}
-                uniqueDemandeurs={uniqueDemandeurs}
-                filterFid={filterFid}
-                setFilterFid={setFilterFid}
-                filterFrom={filterFrom}
-                setFilterFrom={setFilterFrom}
-                filterTo={filterTo}
-                setFilterTo={setFilterTo}
-                filterCaMin={filterCaMin}
-                setFilterCaMin={setFilterCaMin}
-                filterCaMax={filterCaMax}
-                setFilterCaMax={setFilterCaMax}
-                filterSearch={filterSearch}
-                setFilterSearch={setFilterSearch}
-                onResetOverview={handleResetOverview}
-                zSerial={zSerial}
-                setZSerial={setZSerial}
-                zStatuts={zStatuts}
-                setZStatuts={setZStatuts}
-                uniqueFrzStatuts={uniqueFrzStatuts}
-                zAnnees={zAnnees}
-                setZAnnees={setZAnnees}
-                uniqueFrzAnnees={uniqueFrzAnnees}
-                zContrats={zContrats}
-                setZContrats={setZContrats}
-                uniqueFrzContrats={uniqueFrzContrats}
-                zReps={zReps}
-                setZReps={setZReps}
-                uniqueFrzReps={uniqueFrzReps}
-                zSups={zSups}
-                setZSups={setZSups}
-                uniqueFrzSups={uniqueFrzSups}
-                zChefs={zChefs}
-                setZChefs={setZChefs}
-                uniqueFrzChefs={uniqueFrzChefs}
-                zRisques={zRisques}
-                setZRisques={setZRisques}
-                uniqueFrzRisques={uniqueFrzRisques}
-                zActions={zActions}
-                setZActions={setZActions}
-                uniqueFrzActions={uniqueFrzActions}
-                onResetFrigos={handleResetFrigos}
-              />
+              <Sidebar {...sidebarProps} />
             </div>
           )}
         </div>
@@ -939,66 +1133,7 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4 items-start">
           {/* Desktop Sidebar */}
           <div className="hidden lg:block">
-            <Sidebar
-              activeTab={activeTab}
-              filterChefs={filterChefs}
-              setFilterChefs={setFilterChefs}
-              uniqueChefs={uniqueChefs}
-              filterSuperviseurs={filterSuperviseurs}
-              setFilterSuperviseurs={setFilterSuperviseurs}
-              uniqueSuperviseurs={uniqueSuperviseurs}
-              filterCdrs={filterCdrs}
-              setFilterCdrs={setFilterCdrs}
-              uniqueCdrs={uniqueCdrs}
-              filterTitres={filterTitres}
-              setFilterTitres={setFilterTitres}
-              uniqueTitres={uniqueTitres}
-              filterEtats={filterEtats}
-              setFilterEtats={setFilterEtats}
-              filterDemandeurs={filterDemandeurs}
-              setFilterDemandeurs={setFilterDemandeurs}
-              uniqueDemandeurs={uniqueDemandeurs}
-              filterFid={filterFid}
-              setFilterFid={setFilterFid}
-              filterFrom={filterFrom}
-              setFilterFrom={setFilterFrom}
-              filterTo={filterTo}
-              setFilterTo={setFilterTo}
-              filterCaMin={filterCaMin}
-              setFilterCaMin={setFilterCaMin}
-              filterCaMax={filterCaMax}
-              setFilterCaMax={setFilterCaMax}
-              filterSearch={filterSearch}
-              setFilterSearch={setFilterSearch}
-              onResetOverview={handleResetOverview}
-              zSerial={zSerial}
-              setZSerial={setZSerial}
-              zStatuts={zStatuts}
-              setZStatuts={setZStatuts}
-              uniqueFrzStatuts={uniqueFrzStatuts}
-              zAnnees={zAnnees}
-              setZAnnees={setZAnnees}
-              uniqueFrzAnnees={uniqueFrzAnnees}
-              zContrats={zContrats}
-              setZContrats={setZContrats}
-              uniqueFrzContrats={uniqueFrzContrats}
-              zReps={zReps}
-              setZReps={setZReps}
-              uniqueFrzReps={uniqueFrzReps}
-              zSups={zSups}
-              setZSups={setZSups}
-              uniqueFrzSups={uniqueFrzSups}
-              zChefs={zChefs}
-              setZChefs={setZChefs}
-              uniqueFrzChefs={uniqueFrzChefs}
-              zRisques={zRisques}
-              setZRisques={setZRisques}
-              uniqueFrzRisques={uniqueFrzRisques}
-              zActions={zActions}
-              setZActions={setZActions}
-              uniqueFrzActions={uniqueFrzActions}
-              onResetFrigos={handleResetFrigos}
-            />
+            <Sidebar {...sidebarProps} />
           </div>
 
           {/* Main Content Area */}
@@ -1023,6 +1158,25 @@ export default function App() {
                 zChefs={zChefs}
                 zRisques={zRisques}
                 zActions={zActions}
+              />
+            )}
+
+            {isVisitesView && (
+              <VisitesTab
+                visiteData={visiteData}
+                isLoading={isSyncingVisites}
+                onRefresh={() => syncVisitesFromServer(accessMode, true)}
+                vDateFrom={vDateFrom}
+                vDateTo={vDateTo}
+                vChefs={vChefs}
+                vCdrs={vCdrs}
+                vReps={vReps}
+                vStatutsClient={vStatutsClient}
+                vClasses={vClasses}
+                vConformites={vConformites}
+                vVisiteurs={vVisiteurs}
+                vSearch={vSearch}
+                onQuickFilterConformite={setVConformites}
               />
             )}
           </main>

@@ -2,7 +2,7 @@ import React from 'react';
 import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface SidebarProps {
-  activeTab: 'pOverview' | 'pFrigos';
+  activeTab: 'pOverview' | 'pFrigos' | 'pVisites';
   
   // Overview filters (Multi-select)
   filterChefs: string[];
@@ -79,6 +79,35 @@ interface SidebarProps {
   uniqueFrzActions: string[];
   
   onResetFrigos: () => void;
+
+  // Visites Confidentielles filters (Nude & contour foncé)
+  vDateFrom?: string;
+  setVDateFrom?: (v: string) => void;
+  vDateTo?: string;
+  setVDateTo?: (v: string) => void;
+  vChefs?: string[];
+  setVChefs?: (v: string[]) => void;
+  uniqueVisChefs?: string[];
+  vCdrs?: string[];
+  setVCdrs?: (v: string[]) => void;
+  uniqueVisCdrs?: string[];
+  vReps?: string[];
+  setVReps?: (v: string[]) => void;
+  uniqueVisReps?: string[];
+  vStatutsClient?: string[];
+  setVStatutsClient?: (v: string[]) => void;
+  uniqueVisStatutsClient?: string[];
+  vClasses?: string[];
+  setVClasses?: (v: string[]) => void;
+  uniqueVisClasses?: string[];
+  vConformites?: string[];
+  setVConformites?: (v: string[]) => void;
+  vVisiteurs?: string[];
+  setVVisiteurs?: (v: string[]) => void;
+  uniqueVisVisiteurs?: string[];
+  vSearch?: string;
+  setVSearch?: (v: string) => void;
+  onResetVisites?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -141,10 +170,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
   zActions,
   setZActions,
   uniqueFrzActions,
-  onResetFrigos
+  onResetFrigos,
+
+  vDateFrom = '',
+  setVDateFrom,
+  vDateTo = '',
+  setVDateTo,
+  vChefs = [],
+  setVChefs,
+  uniqueVisChefs = [],
+  vCdrs = [],
+  setVCdrs,
+  uniqueVisCdrs = [],
+  vReps = [],
+  setVReps,
+  uniqueVisReps = [],
+  vStatutsClient = [],
+  setVStatutsClient,
+  uniqueVisStatutsClient = [],
+  vClasses = [],
+  setVClasses,
+  uniqueVisClasses = [],
+  vConformites = [],
+  setVConformites,
+  vVisiteurs = [],
+  setVVisiteurs,
+  uniqueVisVisiteurs = [],
+  vSearch = '',
+  setVSearch,
+  onResetVisites
 }) => {
+  const isNude = activeTab === 'pVisites';
   return (
-    <aside className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 flex flex-col gap-4">
+    <aside
+      className={
+        isNude
+          ? 'bg-[#FDF9F5] rounded-2xl p-4 border-2 border-[#2B211B] shadow-[4px_4px_0px_#2B211B] flex flex-col gap-4 text-[#231B16]'
+          : 'bg-white rounded-2xl p-4 shadow-sm border border-slate-100 flex flex-col gap-4'
+      }
+    >
       {/* Overview Filters */}
       {activeTab === 'pOverview' && (
         <div className="space-y-3">
@@ -366,6 +430,124 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             onClick={onResetFrigos}
             className="w-full mt-2 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+          >
+            Réinitialiser les filtres
+          </button>
+        </div>
+      )}
+
+      {/* Visites Confidentielles Filters — Nude & Contour Foncé */}
+      {activeTab === 'pVisites' && setVChefs && setVCdrs && setVReps && setVStatutsClient && setVClasses && setVConformites && setVVisiteurs && setVSearch && setVDateFrom && setVDateTo && onResetVisites && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between border-b-2 border-[#2B211B] pb-2">
+            <h2 className="text-sm font-extrabold text-[#231B16]">
+              Filtres Conformité
+            </h2>
+            <span className="text-[10px] font-extrabold text-[#FDF9F5] bg-[#2B211B] px-2 py-0.5 rounded-full">
+              Confidentiel
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-[#231B16]">Recherche libre</label>
+            <input
+              type="text"
+              placeholder="Code, client, visiteur…"
+              value={vSearch}
+              onChange={(e) => setVSearch(e.target.value)}
+              className="w-full text-xs text-[#231B16] bg-[#F6EFE8] border-[1.5px] border-[#2B211B] rounded-lg p-2 focus:outline-none focus:bg-white"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-[#231B16]">Période visites (du / au)</label>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                value={vDateFrom}
+                onChange={(e) => setVDateFrom(e.target.value)}
+                className="w-full text-xs text-[#231B16] bg-[#F6EFE8] border-[1.5px] border-[#2B211B] rounded-lg p-2 focus:outline-none focus:bg-white"
+              />
+              <input
+                type="date"
+                value={vDateTo}
+                onChange={(e) => setVDateTo(e.target.value)}
+                className="w-full text-xs text-[#231B16] bg-[#F6EFE8] border-[1.5px] border-[#2B211B] rounded-lg p-2 focus:outline-none focus:bg-white"
+              />
+            </div>
+          </div>
+
+          <MultiSelectFilter
+            label="Statut Conformité"
+            placeholder="Tous les statuts"
+            options={[
+              'Conforme (Sur site)',
+              'Partiellement conforme',
+              'Non conforme (Hors zone)',
+              'Non visité'
+            ]}
+            selectedValues={vConformites}
+            onChange={setVConformites}
+            nudeTheme
+          />
+
+          <MultiSelectFilter
+            label="Visiteur (Terrain)"
+            placeholder="Tous les visiteurs"
+            options={uniqueVisVisiteurs}
+            selectedValues={vVisiteurs}
+            onChange={setVVisiteurs}
+            nudeTheme
+          />
+
+          <MultiSelectFilter
+            label="Chef de zone"
+            placeholder="Toutes les zones"
+            options={uniqueVisChefs}
+            selectedValues={vChefs}
+            onChange={setVChefs}
+            nudeTheme
+          />
+
+          <MultiSelectFilter
+            label="Délégation (CDR)"
+            placeholder="Toutes les délégations"
+            options={uniqueVisCdrs}
+            selectedValues={vCdrs}
+            onChange={setVCdrs}
+            nudeTheme
+          />
+
+          <MultiSelectFilter
+            label="Représentant"
+            placeholder="Tous les représentants"
+            options={uniqueVisReps}
+            selectedValues={vReps}
+            onChange={setVReps}
+            nudeTheme
+          />
+
+          <MultiSelectFilter
+            label="Statut Base Client"
+            placeholder="Actif / Non actif"
+            options={uniqueVisStatutsClient}
+            selectedValues={vStatutsClient}
+            onChange={setVStatutsClient}
+            nudeTheme
+          />
+
+          <MultiSelectFilter
+            label="Classe Client"
+            placeholder="Toutes les classes"
+            options={uniqueVisClasses}
+            selectedValues={vClasses}
+            onChange={setVClasses}
+            nudeTheme
+          />
+
+          <button
+            onClick={onResetVisites}
+            className="w-full mt-2 py-2 text-xs font-extrabold text-[#FDF9F5] bg-[#2B211B] hover:bg-[#3F3129] rounded-xl border-[1.5px] border-[#2B211B] transition cursor-pointer"
           >
             Réinitialiser les filtres
           </button>

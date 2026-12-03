@@ -18,8 +18,17 @@ const CONFIG_DRIVE = {
   CLIENTS_FILE_ID: '14g_5J2EDKs48CUGGdvHGPOhnuRhmx2mw',
   TASKS_FILE_ID: process.env.TASKS_FILE_ID || '1VwA9HBrPxmdgarXdBIHEmivx1JgYfvQ3vzpEqZYCexE',
   TASKS_GID: '2091396533',
+  VISITES_FILE_ID: '1VwA9HBrPxmdgarXdBIHEmivx1JgYfvQ3vzpEqZYCexE',
+  VISITES_GID: '1430902183',
   REALISATION_FILE_ID: '1l4kAb0Ef-JCfr8dRIPSVYkEaa2S8Gsh3'
 };
+
+const CONFIDENTIEL_VISITE_EMAILS = [
+  'yosra.dallegi@vilavi.tn',
+  'yosra.dallgi@vilavi.tn',
+  'oubaiedallah.woissoissi@vilavi.tn',
+  'sofiene.gafsi@vilavi.tn'
+];
 
 const app = express();
 app.use(express.json());
@@ -440,7 +449,114 @@ let memoizedClientsIndex: Record<string, any> | null = null;
 let lastClientsIndexLoad = 0;
 const CLIENTS_CACHE_TTL = 60 * 60 * 1000; // 1 heure
 
-// API endpoint: Automatic Google Drive synchronisation (supports overview/tasks, frigos, and realisation)
+async function loadClientsIndex(clientsFileId: string, authHeader?: string): Promise<{ clientsIndex: Record<string, any>; clientErrorMsg: string | null; durationMs: number }> {
+  const startClients = Date.now();
+  let clientErrorMsg: string | null = null;
+  let clientsIndex: Record<string, any> = {};
+  const cacheClientPath = path.resolve(__dirname, 'public/data/clients_base_cache.xlsx');
+
+  const isClientsCacheFresh = memoizedClientsIndex && (Date.now() - lastClientsIndexLoad < CLIENTS_CACHE_TTL);
+  if (isClientsCacheFresh) {
+    clientsIndex = memoizedClientsIndex!;
+  } else {
+    let clientBuffer: Buffer | null = null;
+    if (fs.existsSync(cacheClientPath)) {
+      try {
+        clientBuffer = fs.readFileSync(cacheClientPath);
+      } catch {}
+    }
+    if (!clientBuffer) {
+      try {
+        clientBuffer = await downloadDriveFileBuffer(clientsFileId, authHeader);
+        if (clientBuffer && clientBuffer.length > 5000) {
+          try {
+            fs.mkdirSync(path.dirname(cacheClientPath), { recursive: true });
+            fs.writeFileSync(cacheClientPath, clientBuffer);
+          } catch {}
+        }
+      } catch (err: any) {
+        clientErrorMsg = err.message;
+        console.warn('Erreur téléchargement Drive base clients:', err.message);
+      }
+    }
+
+    if (clientBuffer) {
+      try {
+        const clWb = XLSX.read(clientBuffer, { type: 'buffer' });
+        const clSheetName = clWb.SheetNames.find((s) => s.toLowerCase().includes('client') || s.toLowerCase().includes('base')) || clWb.SheetNames[0];
+        const clSheet = clWb.Sheets[clSheetName];
+        const rawClData: any[][] = clSheet ? XLSX.utils.sheet_to_json(clSheet, { header: 1 }) : [];
+        if (rawClData.length >= 2) {
+          const clHeads = (rawClData[0] || []).map(norm);
+          const kCode = findCol(clHeads, 'code_client', 'client_code', 'code');
+          const kChef = findCol(clHeads, 'nom_chef_zone', 'chef_zone', 'chef');
+          const kCdr = findCol(clHeads, 'des_delegation', 'cdr', 'delegation');
+          const kRepr = findCol(clHeads, 'nom_rep', 'repr_nom', 'representant');
+          const kCodeRep = findCol(clHeads, 'code_rep', 'rep_code');
+          const kNom = findCol(clHeads, 'raison_social', 'client_nom', 'nom');
+          const kCa25 = findCol(clHeads, 'ca_2025', 'ca_ttc_sell_out_2025');
+          const kCa26 = findCol(clHeads, 'ca_2026', 'ca_ttc_sell_out_2026');
+          const kStatut = findCol(clHeads, 'statut');
+          const kDins = findCol(clHeads, 'date_inscription', 'date_insc');
+          const kLat = findCol(clHeads, 'latitude', 'lat');
+          const kLng = findCol(clHeads, 'longitude', 'lng');
+          const kHab = findCol(clHeads, 'etat_d_avancement_habillage', 'habillage');
+          const kNbrFrz = findCol(clHeads, 'nbr_frz', 'nombre_frz', 'frigos');
+          const kAct = findCol(clHeads, 'activite', 'activity');
+          const kClasse = findCol(clHeads, 'classe', 'segment');
+          const kDateDernFact = findCol(clHeads, 'date_derniere_facture', 'date_der_fac');
+          const kRout = findCol(clHeads, 'routing', 'tournee');
+          const kGsm = findCol(clHeads, 'gsm_sys', 'gsm_fid', 'gsm');
+
+          rawClData.slice(1).forEach((r) => {
+            const o: Record<string, any> = {};
+            clHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
+            const code = cleCode(kCode ? o[kCode] : '');
+            if (code) {
+              const clientEntry = {
+                code,
+                chef: String(kChef ? o[kChef] || '' : '').trim(),
+                cdr: String(kCdr ? o[kCdr] || '' : '').trim(),
+                repr: String(kRepr ? o[kRepr] || '' : '').trim(),
+                codeRep: String(kCodeRep ? o[kCodeRep] || '' : '').trim(),
+                nom: String(kNom ? o[kNom] || '' : '').trim(),
+                ca25: kCa25 ? num(o[kCa25]) : 0,
+                ca26: kCa26 ? num(o[kCa26]) : 0,
+                statut: String(kStatut ? o[kStatut] || '' : '').trim(),
+                dateInsc: kDins ? isoDate(o[kDins]) : '',
+                inscrit: kDins ? String(o[kDins] || '').trim() !== '' : false,
+                lat: kLat ? num(o[kLat]) : 0,
+                lng: kLng ? num(o[kLng]) : 0,
+                habillage: String(kHab ? o[kHab] || '' : '').trim(),
+                nbrFrz: kNbrFrz ? num(o[kNbrFrz]) : 0,
+                activite: String(kAct ? o[kAct] || '' : '').trim(),
+                classe: String(kClasse ? o[kClasse] || '' : '').trim(),
+                dateDernFact: kDateDernFact ? isoDate(o[kDateDernFact]) : '',
+                routing: String(kRout ? o[kRout] || '' : '').trim(),
+                gsm: String(kGsm ? o[kGsm] || '' : '').trim()
+              };
+              clientsIndex[code] = clientEntry;
+              const unpadded = code.replace(/^0+/, '');
+              if (unpadded && unpadded !== code) {
+                clientsIndex[unpadded] = clientEntry;
+              }
+            }
+          });
+
+          memoizedClientsIndex = clientsIndex;
+          lastClientsIndexLoad = Date.now();
+        }
+      } catch (err: any) {
+        clientErrorMsg = err.message;
+        console.warn('Erreur parsing base clients:', err.message);
+      }
+    }
+  }
+
+  return { clientsIndex, clientErrorMsg, durationMs: Date.now() - startClients };
+}
+
+// API endpoint: Automatic Google Drive synchronisation (supports overview/tasks, frigos, visites, and realisation)
 app.get('/api/sync-drive', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
@@ -454,6 +570,192 @@ app.get('/api/sync-drive', async (req: Request, res: Response) => {
 
   try {
     // -------------------------------------------------------------
+    // CAS 0 : VISITES CLIENTS CONFIDENTIELLES (Rapprochement Base Client)
+    // -------------------------------------------------------------
+    if (type === 'visites') {
+      const reqUserEmail = String(req.query.userEmail || req.headers['x-user-email'] || '').trim().toLowerCase();
+      if (!CONFIDENTIEL_VISITE_EMAILS.includes(reqUserEmail)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Accès confidentiel refusé : section réservée uniquement à Sofiene Gafsi, Oubaiedallah Woissoissi et Yosra Dallegi.'
+        });
+      }
+
+      const savedConfig = readJsonFile<Record<string, any>>(CONFIG_FILE, {});
+      const clientsFileId = (req.query.clientsFileId as string) || savedConfig.clientsFileId || CONFIG_DRIVE.CLIENTS_FILE_ID;
+      const { clientsIndex } = await loadClientsIndex(clientsFileId, authHeader);
+
+      // Liste dédupliquée des clients de la Base Clients
+      const seenCodes = new Set<string>();
+      const uniqueClients: any[] = [];
+      Object.values(clientsIndex).forEach((c: any) => {
+        if (c && c.code && !seenCodes.has(c.code)) {
+          seenCodes.add(c.code);
+          uniqueClients.push({
+            code: c.code,
+            nom: c.nom,
+            chef: c.chef,
+            superviseur: c.chef,
+            cdr: c.cdr,
+            repr: c.repr,
+            codeRep: c.codeRep || '',
+            activite: c.activite || '',
+            classe: c.classe || '',
+            statut: c.statut || '',
+            ca25: c.ca25 || 0,
+            ca26: c.ca26 || 0,
+            nbrFrz: c.nbrFrz || 0,
+            routing: c.routing || '',
+            dateDernFact: c.dateDernFact || '',
+            lat: c.lat || 0,
+            lng: c.lng || 0,
+            gsm: c.gsm || ''
+          });
+        }
+      });
+
+      let rawVisiteData: any[][] = [];
+      let visiteSourceUsed = '';
+      const cacheVisiteCsvPath = path.resolve(__dirname, 'public/data/visites_cache.csv');
+
+      try {
+        const visiteBuffer = await downloadDriveFileBuffer(CONFIG_DRIVE.VISITES_FILE_ID, authHeader, CONFIG_DRIVE.VISITES_GID);
+        const csvStr = visiteBuffer.toString('utf-8');
+        const isCsv = csvStr.includes('ID_Visite') || csvStr.includes('CODE_CLIENT') || csvStr.includes(',');
+        const visWb = isCsv
+          ? XLSX.read(csvStr, { type: 'string' })
+          : XLSX.read(visiteBuffer, { type: 'buffer' });
+        const visSheetName = visWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || visWb.SheetNames[0];
+        const visSheet = visWb.Sheets[visSheetName];
+        if (visSheet) {
+          rawVisiteData = XLSX.utils.sheet_to_json(visSheet, { header: 1 });
+          visiteSourceUsed = `Google Sheet (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
+          try {
+            fs.mkdirSync(path.dirname(cacheVisiteCsvPath), { recursive: true });
+            fs.writeFileSync(cacheVisiteCsvPath, isCsv ? visiteBuffer : XLSX.utils.sheet_to_csv(visSheet));
+          } catch {}
+        }
+      } catch (err: any) {
+        console.warn('Erreur lecture Drive Visite Client, tentative directe / cache:', err.message);
+        try {
+          const directUrl = `https://docs.google.com/spreadsheets/d/${CONFIG_DRIVE.VISITES_FILE_ID}/export?format=csv&gid=${CONFIG_DRIVE.VISITES_GID}&_t=${Date.now()}`;
+          const resDirect = await fetch(directUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+            redirect: 'follow'
+          });
+          if (resDirect.ok) {
+            const csvText = await resDirect.text();
+            if (csvText.includes('ID_Visite') || csvText.includes('CODE_CLIENT')) {
+              const directWb = XLSX.read(csvText, { type: 'string' });
+              const directSheet = directWb.Sheets[directWb.SheetNames[0]];
+              if (directSheet) {
+                rawVisiteData = XLSX.utils.sheet_to_json(directSheet, { header: 1 });
+                visiteSourceUsed = `Google Sheet direct (${CONFIG_DRIVE.VISITES_FILE_ID})`;
+                try {
+                  fs.mkdirSync(path.dirname(cacheVisiteCsvPath), { recursive: true });
+                  fs.writeFileSync(cacheVisiteCsvPath, csvText, 'utf-8');
+                } catch {}
+              }
+            }
+          }
+        } catch {}
+
+        if (rawVisiteData.length < 2 && fs.existsSync(cacheVisiteCsvPath)) {
+          try {
+            const cachedCsv = fs.readFileSync(cacheVisiteCsvPath, 'utf-8');
+            const cachedWb = XLSX.read(cachedCsv, { type: 'string' });
+            const cachedSheet = cachedWb.Sheets[cachedWb.SheetNames[0]];
+            if (cachedSheet) {
+              rawVisiteData = XLSX.utils.sheet_to_json(cachedSheet, { header: 1 });
+              visiteSourceUsed = 'Cache local Visites Clients';
+            }
+          } catch {}
+        }
+      }
+
+      const visites: any[] = [];
+      if (rawVisiteData.length >= 2) {
+        const vHeads = (rawVisiteData[0] || []).map(norm);
+        const kId = findCol(vHeads, 'id_visite', 'id');
+        const kDate = findCol(vHeads, 'date_visite', 'date');
+        const kPos = findCol(vHeads, 'position_pointage', 'position', 'pointage', 'gps');
+        const kCode = findCol(vHeads, 'code_client', 'client_code', 'code');
+        const kStatutGps = findCol(vHeads, 'statut_gps', 'statut');
+        const kVisiteur = findCol(vHeads, 'visiteur', 'email', 'utilisateur');
+
+        rawVisiteData.slice(1).forEach((r, idx) => {
+          const o: Record<string, any> = {};
+          vHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
+          const rawCode = kCode ? o[kCode] : '';
+          const code = cleCode(rawCode);
+          if (!code && !(kId ? o[kId] : '')) return;
+
+          const unpadded = code.replace(/^0+/, '');
+          const cl = clientsIndex[code] || clientsIndex[unpadded] || {};
+          const posRaw = String((kPos ? o[kPos] : '') || '').trim();
+          const statutGpsRaw = String((kStatutGps ? o[kStatutGps] : '') || '').trim();
+
+          let statutGps: 'Sur site' | 'Hors zone' | 'Non spécifié' = 'Non spécifié';
+          if (/sur\s*site/i.test(statutGpsRaw) || /sur\s*site/i.test(posRaw)) {
+            statutGps = 'Sur site';
+          } else if (/hors\s*zone/i.test(statutGpsRaw) || /hors\s*zone/i.test(posRaw)) {
+            statutGps = 'Hors zone';
+          }
+
+          let lat: number | undefined;
+          let lng: number | undefined;
+          let hasCoords = false;
+          const mCoords = posRaw.match(/(-?\d{1,3}[.,]\d+)\s*[,;\s]\s*(-?\d{1,3}[.,]\d+)/);
+          if (mCoords) {
+            const pLat = parseFloat(mCoords[1].replace(',', '.'));
+            const pLng = parseFloat(mCoords[2].replace(',', '.'));
+            if (
+              !isNaN(pLat) && !isNaN(pLng) &&
+              !(Math.abs(pLat) < 0.0001 && Math.abs(pLng) < 0.0001) &&
+              Math.abs(pLat) <= 90 && Math.abs(pLng) <= 180
+            ) {
+              lat = pLat;
+              lng = pLng;
+              hasCoords = true;
+            }
+          }
+
+          const visiteurEmail = String((kVisiteur ? o[kVisiteur] : '') || '').trim().toLowerCase();
+          const visiteurNom = visiteurEmail
+            ? visiteurEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
+            : 'Non renseigné';
+
+          visites.push({
+            id: String((kId ? o[kId] : '') || `VIS-${idx + 1}`),
+            date: isoDate(kDate ? o[kDate] : ''),
+            codeClient: code || String(rawCode || '').trim(),
+            clientNom: cl.nom || code || 'Client inconnu',
+            activite: cl.activite || '',
+            gsm: cl.gsm || '',
+            positionRaw: posRaw,
+            statutGps,
+            hasCoords,
+            lat,
+            lng,
+            visiteurEmail,
+            visiteurNom
+          });
+        });
+      }
+
+      return res.json({
+        success: true,
+        type: 'visites',
+        source: visiteSourceUsed,
+        totalVisites: visites.length,
+        totalClients: uniqueClients.length,
+        maj: majStr,
+        visites,
+        clients: uniqueClients
+      });
+    }
+
+    // -------------------------------------------------------------
     // CAS 1 : VUE D'ENSEMBLE (Tâches & Base Clients)
     // -------------------------------------------------------------
     if (type === 'overview' || type === 'tasks') {
@@ -462,104 +764,7 @@ app.get('/api/sync-drive', async (req: Request, res: Response) => {
       const tasksFileId = (req.query.tasksFileId as string) || (req.query.fileId as string) || savedConfig.tasksFileId || CONFIG_DRIVE.TASKS_FILE_ID;
 
       // 1. Obtenir l'index clients ultra-rapidement (depuis la mémoire ou le cache local)
-      const startClients = Date.now();
-      let clientErrorMsg: string | null = null;
-      let clientsIndex: Record<string, any> = {};
-      const cacheClientPath = path.resolve(__dirname, 'public/data/clients_base_cache.xlsx');
-
-      const isClientsCacheFresh = memoizedClientsIndex && (Date.now() - lastClientsIndexLoad < CLIENTS_CACHE_TTL);
-      if (isClientsCacheFresh) {
-        clientsIndex = memoizedClientsIndex!;
-      } else {
-        let clientBuffer: Buffer | null = null;
-        // Priorité 1 : Fichier local de cache (instantané ~5ms, évite tout timeout Render 502)
-        if (fs.existsSync(cacheClientPath)) {
-          try {
-            clientBuffer = fs.readFileSync(cacheClientPath);
-          } catch {}
-        }
-        // Priorité 2 : Si le cache local n'existe pas, télécharger depuis Drive
-        if (!clientBuffer) {
-          try {
-            clientBuffer = await downloadDriveFileBuffer(clientsFileId, authHeader);
-            if (clientBuffer && clientBuffer.length > 5000) {
-              try {
-                fs.mkdirSync(path.dirname(cacheClientPath), { recursive: true });
-                fs.writeFileSync(cacheClientPath, clientBuffer);
-              } catch {}
-            }
-          } catch (err: any) {
-            clientErrorMsg = err.message;
-            console.warn('Erreur téléchargement Drive base clients:', err.message);
-          }
-        }
-
-        if (clientBuffer) {
-          try {
-            const clWb = XLSX.read(clientBuffer, { type: 'buffer' });
-            const clSheetName = clWb.SheetNames.find((s) => s.toLowerCase().includes('client') || s.toLowerCase().includes('base')) || clWb.SheetNames[0];
-            const clSheet = clWb.Sheets[clSheetName];
-            const rawClData: any[][] = clSheet ? XLSX.utils.sheet_to_json(clSheet, { header: 1 }) : [];
-            if (rawClData.length >= 2) {
-              const clHeads = (rawClData[0] || []).map(norm);
-              const kCode = findCol(clHeads, 'code_client', 'client_code', 'code');
-              const kChef = findCol(clHeads, 'nom_chef_zone', 'chef_zone', 'chef');
-              const kCdr = findCol(clHeads, 'des_delegation', 'cdr', 'delegation');
-              const kRepr = findCol(clHeads, 'nom_rep', 'repr_nom', 'representant');
-              const kNom = findCol(clHeads, 'raison_social', 'client_nom', 'nom');
-              const kCa25 = findCol(clHeads, 'ca_2025', 'ca_ttc_sell_out_2025');
-              const kCa26 = findCol(clHeads, 'ca_2026', 'ca_ttc_sell_out_2026');
-              const kStatut = findCol(clHeads, 'statut');
-              const kDins = findCol(clHeads, 'date_inscription', 'date_insc');
-              const kLat = findCol(clHeads, 'latitude', 'lat');
-              const kLng = findCol(clHeads, 'longitude', 'lng');
-              const kHab = findCol(clHeads, 'etat_d_avancement_habillage', 'habillage');
-              const kNbrFrz = findCol(clHeads, 'nbr_frz', 'nombre_frz', 'frigos');
-              const kAct = findCol(clHeads, 'activite', 'activity');
-              const kRout = findCol(clHeads, 'routing', 'tournee');
-              const kGsm = findCol(clHeads, 'gsm_sys', 'gsm_fid', 'gsm');
-
-              rawClData.slice(1).forEach((r) => {
-                const o: Record<string, any> = {};
-                clHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
-                const code = cleCode(kCode ? o[kCode] : '');
-                if (code) {
-                  const clientEntry = {
-                    code,
-                    chef: String(kChef ? o[kChef] || '' : '').trim(),
-                    cdr: String(kCdr ? o[kCdr] || '' : '').trim(),
-                    repr: String(kRepr ? o[kRepr] || '' : '').trim(),
-                    nom: String(kNom ? o[kNom] || '' : '').trim(),
-                    ca25: kCa25 ? num(o[kCa25]) : 0,
-                    ca26: kCa26 ? num(o[kCa26]) : 0,
-                    statut: String(kStatut ? o[kStatut] || '' : '').trim(),
-                    dateInsc: kDins ? isoDate(o[kDins]) : '',
-                    inscrit: kDins ? String(o[kDins] || '').trim() !== '' : false,
-                    lat: kLat ? num(o[kLat]) : 0,
-                    lng: kLng ? num(o[kLng]) : 0,
-                    habillage: String(kHab ? o[kHab] || '' : '').trim(),
-                    nbrFrz: kNbrFrz ? num(o[kNbrFrz]) : 0,
-                    activite: String(kAct ? o[kAct] || '' : '').trim(),
-                    routing: String(kRout ? o[kRout] || '' : '').trim(),
-                    gsm: String(kGsm ? o[kGsm] || '' : '').trim()
-                  };
-                  clientsIndex[code] = clientEntry;
-                  const unpadded = code.replace(/^0+/, '');
-                  if (unpadded && unpadded !== code) {
-                    clientsIndex[unpadded] = clientEntry;
-                  }
-                }
-              });
-
-              memoizedClientsIndex = clientsIndex;
-              lastClientsIndexLoad = Date.now();
-            }
-          } catch (err: any) {
-            clientErrorMsg = err.message;
-            console.warn('Erreur parsing base clients:', err.message);
-          }
-        }
-      }
+      const { clientsIndex, clientErrorMsg, durationMs: clientsDurationMs } = await loadClientsIndex(clientsFileId, authHeader);
 
       // Enregistrer l'état de synchronisation de la base clients
       const clientsCount = Object.keys(clientsIndex).length;
@@ -567,7 +772,7 @@ app.get('/api/sync-drive', async (req: Request, res: Response) => {
         logSyncEvent('clients', {
           status: 'SUCCESS',
           records: clientsCount,
-          durationMs: Date.now() - startClients,
+          durationMs: clientsDurationMs,
           sourceUsed: `Google Drive (${clientsFileId})`,
           fileId: clientsFileId
         });
@@ -575,7 +780,7 @@ app.get('/api/sync-drive', async (req: Request, res: Response) => {
         logSyncEvent('clients', {
           status: 'ERROR',
           records: 0,
-          durationMs: Date.now() - startClients,
+          durationMs: clientsDurationMs,
           error: clientErrorMsg || 'Aucun client lu depuis Google Drive ni depuis le cache',
           fileId: clientsFileId
         });

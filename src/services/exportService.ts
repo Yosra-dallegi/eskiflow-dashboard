@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { TaskItem, RealisationData, FrigoItem, VisiteItem } from '../types/task';
+import { TaskItem, RealisationData, FrigoItem, VisiteItem, VisiteClientRow } from '../types/task';
 
 const fr = (s?: string) => s ? s.split('-').reverse().join('/') : '';
 const pct = (a: number, b: number) => b ? Math.round((a * 100) / b) : 0;
@@ -221,5 +221,100 @@ export function exportVisitesExcel(visitesList: VisiteItem[]) {
   const d = new Date();
   const z = (n: number) => ('0' + n).slice(-2);
   XLSX.writeFile(wb, `Visites_Clients_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`);
+}
+
+export function exportVisitesReconciliationExcel(rows: VisiteClientRow[]) {
+  if (!rows.length) {
+    alert('Aucun client à exporter avec les filtres actuels.');
+    return;
+  }
+
+  const sheetClients = rows.map((r) => ({
+    'Code Client': r.code,
+    'Raison Sociale': r.nom,
+    'Statut Base Client': r.statutClient || '—',
+    'Présent Base Client': r.inBaseClient ? 'Oui' : 'Non',
+    'Chef de Zone': r.chef || '—',
+    'Superviseur': r.superviseur || '—',
+    'Délégation': r.cdr || '—',
+    'Représentant': r.repr || '—',
+    'Activité': r.activite || '—',
+    'Classe': r.classe || '—',
+    'Nb Frigos': r.nbrFrz || 0,
+    'CA 2026 (TND)': Math.round(r.ca26 || 0),
+    'Nb Visites Total': r.nbVisites,
+    'Visites Sur Site (Conforme)': r.nbSurSite,
+    'Visites Hors Zone': r.nbHorsZone,
+    'Visites Sans GPS (0,0)': r.nbSansGps,
+    'Taux Conformité GPS (%)': r.tauxConformite == null ? 'N/A' : r.tauxConformite,
+    'Statut Conformité': r.statutConformite,
+    'Première Visite': fr(r.premiereVisite),
+    'Dernière Visite': fr(r.derniereVisite),
+    'Visiteurs': r.visiteursSummary.map((v) => `${v.nom} (${v.total})`).join(', ')
+  }));
+
+  const detailVisites: Record<string, any>[] = [];
+  rows.forEach((r) => {
+    r.visites.forEach((v) => {
+      detailVisites.push({
+        'Code Client': r.code,
+        'Raison Sociale': r.nom,
+        'Chef de Zone': r.chef,
+        'ID Visite': v.id,
+        'Date Visite': fr(v.date),
+        'Statut GPS': v.statutGps,
+        'Position Pointage': v.positionRaw,
+        'Visiteur': v.visiteurNom,
+        'Email Visiteur': v.visiteurEmail
+      });
+    });
+  });
+
+  const byChef: Record<string, { clients: number; visitesClients: number; nonVisites: number; totalVisites: number; surSite: number; horsZone: number }> = {};
+  rows.forEach((r) => {
+    const k = r.chef || '— Non rattaché —';
+    if (!byChef[k]) byChef[k] = { clients: 0, visitesClients: 0, nonVisites: 0, totalVisites: 0, surSite: 0, horsZone: 0 };
+    byChef[k].clients++;
+    if (r.nbVisites > 0) byChef[k].visitesClients++;
+    else byChef[k].nonVisites++;
+    byChef[k].totalVisites += r.nbVisites;
+    byChef[k].surSite += r.nbSurSite;
+    byChef[k].horsZone += r.nbHorsZone;
+  });
+
+  const sheetChef = Object.keys(byChef)
+    .sort((a, b) => byChef[b].totalVisites - byChef[a].totalVisites)
+    .map((k) => ({
+      'Chef de Zone': k,
+      'Total Clients Base': byChef[k].clients,
+      'Clients Visités': byChef[k].visitesClients,
+      'Clients Non Visités': byChef[k].nonVisites,
+      'Couverture Base (%)': pct(byChef[k].visitesClients, byChef[k].clients),
+      'Total Visites': byChef[k].totalVisites,
+      'Sur Site (Conforme)': byChef[k].surSite,
+      'Hors Zone': byChef[k].horsZone,
+      'Conformité GPS (%)': pct(byChef[k].surSite, byChef[k].totalVisites)
+    }));
+
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.json_to_sheet(sheetClients);
+  ws1['!cols'] = Object.keys(sheetClients[0]).map((k) => ({ wch: Math.max(14, k.length + 2) }));
+  XLSX.utils.book_append_sheet(wb, ws1, 'Rapprochement Clients');
+
+  if (sheetChef.length > 0) {
+    const wsChef = XLSX.utils.json_to_sheet(sheetChef);
+    wsChef['!cols'] = Object.keys(sheetChef[0]).map((k) => ({ wch: Math.max(16, k.length + 2) }));
+    XLSX.utils.book_append_sheet(wb, wsChef, 'Synthèse par Zone');
+  }
+
+  if (detailVisites.length > 0) {
+    const wsDet = XLSX.utils.json_to_sheet(detailVisites);
+    wsDet['!cols'] = Object.keys(detailVisites[0]).map((k) => ({ wch: Math.max(14, k.length + 2) }));
+    XLSX.utils.book_append_sheet(wb, wsDet, 'Détail Visites');
+  }
+
+  const d = new Date();
+  const z = (n: number) => ('0' + n).slice(-2);
+  XLSX.writeFile(wb, `Conformite_Visites_Clients_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`);
 }
 

@@ -18,12 +18,13 @@ import {
 import { CDZ_LIST, ManagerUser, SUPERVISOR_PROFILES } from '../data/cdzHierarchy';
 
 interface NavbarProps {
-  activeTab: 'pOverview' | 'pFrigos';
-  setActiveTab: (tab: 'pOverview' | 'pFrigos') => void;
+  activeTab: 'pOverview' | 'pFrigos' | 'pVisites';
+  setActiveTab: (tab: 'pOverview' | 'pFrigos' | 'pVisites') => void;
   accessMode: string;
   onAccessModeChange: (mode: string) => void;
   managersList?: ManagerUser[];
-  allowedModules?: ('pOverview' | 'pFrigos')[];
+  allowedModules?: ('pOverview' | 'pFrigos' | 'pVisites')[];
+  canAccessVisites?: boolean; // Strictement réservé à Sofiene Gafsi, Oubaied et Yosra Dallegi
   lastMaj: string;
   onRefresh: () => void;
   onExport: () => void;
@@ -46,6 +47,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onAccessModeChange,
   managersList,
   allowedModules,
+  canAccessVisites = false,
   lastMaj,
   onRefresh,
   onExport,
@@ -64,8 +66,14 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      {/* Main Top Header avec dégradé bleu moderne */}
-      <header className="bg-white/95 backdrop-blur-md rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm border border-blue-100/80 mb-3 sm:mb-4">
+      {/* Main Top Header */}
+      <header
+        className={
+          activeTab === 'pVisites'
+            ? 'bg-[#FDF9F5] rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 border-2 border-[#2B211B] shadow-[4px_4px_0px_#2B211B] mb-3 sm:mb-4'
+            : 'bg-white/95 backdrop-blur-md rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm border border-blue-100/80 mb-3 sm:mb-4'
+        }
+      >
         <div className="flex items-center justify-between gap-2 sm:gap-4 flex-wrap">
           {/* Brand */}
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -118,6 +126,19 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <Snowflake className="w-4 h-4" />
                 <span>❄️ Suivi des Frigos</span>
+              </button>
+            )}
+            {canAccessVisites && (
+              <button
+                onClick={() => setActiveTab('pVisites')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border-[1.5px] ${
+                  activeTab === 'pVisites'
+                    ? 'bg-[#2B211B] text-[#F6EFE8] border-[#2B211B] shadow-[2px_2px_0px_#8D7362] scale-[1.02]'
+                    : 'bg-[#F6EFE8] text-[#231B16] border-[#2B211B] hover:bg-[#EFE2D3]'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Visites Clients</span>
               </button>
             )}
           </div>
@@ -303,6 +324,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               }`}
             >
               ❄️ Frigos
+            </button>
+          )}
+          {canAccessVisites && (
+            <button
+              onClick={() => setActiveTab('pVisites')}
+              className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition text-center cursor-pointer border ${
+                activeTab === 'pVisites'
+                  ? 'bg-[#2B211B] text-[#F6EFE8] border-[#2B211B]'
+                  : 'bg-[#F6EFE8] text-[#231B16] border-[#2B211B]'
+              }`}
+            >
+              🔒 Visites
             </button>
           )}
         </div>

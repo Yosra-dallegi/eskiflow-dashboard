@@ -221,8 +221,10 @@ export const CDZ_LIST: CdzProfile[] = [
 
 export const EMAIL_TO_NAME: Record<string, string> = {
   'yosra.dallegi@vilavi.tn': 'Yosra Dallegi',
+  'yosra.dallgi@vilavi.tn': 'Yosra Dallegi',
   'rafik.khefifi@vilavi.tn': 'Rafik Khefifi',
   'oubaiedallah.woissoissi@vilavi.tn': 'Oubaiedallah Woissoissi',
+  'sofiene.gafsi@vilavi.tn': 'Sofiene Gafsi',
   'mohamed.jouini@vilavi.tn': 'JOUINI MOHAMED',
   'ahmed.trabelsi@vilavi.tn': 'AHMED TRABELSI',
   'dhia.manai@vilavi.tn': 'DHIA MANAI',
@@ -356,7 +358,20 @@ export function getCdzForSupervisor(supervisorOrChef?: string): { cdzEmail: stri
   return undefined;
 }
 
-export type ModuleKey = 'pOverview' | 'pFrigos';
+export type ModuleKey = 'pOverview' | 'pFrigos' | 'pVisites';
+
+// Accès strictement confidentiel : uniquement Yosra Dallegi, Oubaiedallah Woissoissi et Sofiene Gafsi
+export const CONFIDENTIEL_VISITE_EMAILS: string[] = [
+  'yosra.dallegi@vilavi.tn',
+  'yosra.dallgi@vilavi.tn',
+  'oubaiedallah.woissoissi@vilavi.tn',
+  'sofiene.gafsi@vilavi.tn'
+];
+
+export function isVisitesConfidentialAuthorized(accessMode?: string | null): boolean {
+  if (!accessMode) return false;
+  return CONFIDENTIEL_VISITE_EMAILS.includes(accessMode.trim().toLowerCase());
+}
 
 export const ALL_MODULES: { key: ModuleKey; label: string; icon: string; desc: string }[] = [
   { key: 'pOverview', label: 'Suivi des Tâches', icon: '📋', desc: 'Performance commerciale, avancement et cartographie' },
@@ -429,6 +444,7 @@ export const ALL_COLLABORATORS: Collaborateur[] = [
   { email: 'yosra.dallegi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Direction' },
+  { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' }
 ];
 
@@ -519,6 +535,7 @@ export const DEFAULT_MANAGERS: ManagerUser[] = [
   { email: 'yosra.dallegi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction Commerciale' },
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction Commerciale' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Manager Commercial' },
+  { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction Générale' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Manager Opérations' }
 ];
 
@@ -583,6 +600,10 @@ export function isModuleAllowed(
   customPermissions?: Record<string, CdzPermissions>,
   managerEmails?: string[]
 ): boolean {
+  // Le module Visite Client est strictement réservé aux 3 comptes confidentiels
+  if (moduleKey === 'pVisites') {
+    return isVisitesConfidentialAuthorized(accessMode);
+  }
   if (!accessMode || accessMode === 'MANAGER') return true;
   const email = accessMode.toLowerCase();
 

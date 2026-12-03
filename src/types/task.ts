@@ -110,11 +110,32 @@ export interface FrigoData {
   noteCarte?: string;
 }
 
+export interface BaseClientItem {
+  code: string;
+  nom: string;
+  chef: string;
+  superviseur?: string;
+  cdr: string;
+  repr: string;
+  codeRep?: string;
+  activite: string;
+  classe: string;
+  statut: string;
+  ca25: number;
+  ca26: number;
+  nbrFrz: number;
+  routing: string;
+  dateDernFact?: string;
+  lat: number;
+  lng: number;
+  gsm?: string;
+}
+
 export interface VisiteItem {
   id: string;
   date: string; // YYYY-MM-DD
   codeClient: string;
-  clientNom: string;
+  clientNom?: string;
   activite?: string;
   gsm?: string;
   positionRaw: string;
@@ -126,11 +147,50 @@ export interface VisiteItem {
   visiteurNom: string;
   cdzEmail?: string;
   cdzNom?: string;
-  role?: 'CDZ' | 'SUP' | 'PRV' | 'Autre';
+  role?: 'CDZ' | 'SUP' | 'PRV' | 'Direction' | 'Autre';
+}
+
+export interface VisiteClientRow {
+  code: string;
+  nom: string;
+  chef: string;
+  superviseur: string;
+  cdr: string;
+  repr: string;
+  activite: string;
+  classe: string;
+  statutClient: string;
+  ca25: number;
+  ca26: number;
+  nbrFrz: number;
+  routing: string;
+  dateDernFact: string;
+  clientLat: number;
+  clientLng: number;
+  inBaseClient: boolean;
+  nbVisites: number;
+  nbSurSite: number;
+  nbHorsZone: number;
+  nbSansGps: number;
+  tauxConformite: number | null;
+  statutConformite: 'Conforme (Sur site)' | 'Partiellement conforme' | 'Non conforme (Hors zone)' | 'Non visité';
+  premiereVisite: string;
+  derniereVisite: string;
+  visiteursSummary: Array<{
+    email: string;
+    nom: string;
+    total: number;
+    surSite: number;
+    horsZone: number;
+  }>;
+  visites: VisiteItem[];
 }
 
 export interface VisiteData {
   visites: VisiteItem[];
+  clients: BaseClientItem[];
   maj: string;
+  totalVisites?: number;
+  totalClients?: number;
 }
 

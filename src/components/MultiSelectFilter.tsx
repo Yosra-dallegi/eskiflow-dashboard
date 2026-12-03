@@ -14,6 +14,7 @@ interface MultiSelectFilterProps {
   selectedValues: string[];
   onChange: (values: string[]) => void;
   disabled?: boolean;
+  nudeTheme?: boolean;
 }
 
 export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
@@ -22,7 +23,8 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
   options,
   selectedValues,
   onChange,
-  disabled = false
+  disabled = false,
+  nudeTheme = false
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -90,12 +92,12 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
   return (
     <div className="flex flex-col text-xs font-medium text-slate-500 gap-1 relative" ref={containerRef}>
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-slate-700">{label}</span>
+        <span className={nudeTheme ? 'font-bold text-[#231B16]' : 'font-semibold text-slate-700'}>{label}</span>
         {selectedValues.length > 0 && (
           <button
             type="button"
             onClick={handleClearAll}
-            className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+            className={nudeTheme ? 'text-[10px] text-[#6B1D1A] hover:underline font-bold cursor-pointer' : 'text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
           >
             Effacer
           </button>
@@ -107,26 +109,36 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
-        className={`w-full flex items-center justify-between text-left text-xs font-normal bg-slate-50 border rounded-lg p-2 transition cursor-pointer ${
-          isOpen ? 'border-blue-500 bg-white ring-2 ring-blue-100' : 'border-slate-200 hover:bg-slate-100/70'
+        className={`w-full flex items-center justify-between text-left text-xs font-normal rounded-lg p-2 transition cursor-pointer ${
+          nudeTheme
+            ? `bg-[#F6EFE8] border-[1.5px] border-[#2B211B] ${isOpen ? 'bg-white' : 'hover:bg-[#EFE2D3]'}`
+            : `bg-slate-50 border ${isOpen ? 'border-blue-500 bg-white ring-2 ring-blue-100' : 'border-slate-200 hover:bg-slate-100/70'}`
         } ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-1">
           {selectedValues.length > 0 ? (
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white shrink-0">
+            <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+              nudeTheme ? 'bg-[#2B211B] text-[#FDF9F5]' : 'bg-blue-600 text-white'
+            }`}>
               {selectedValues.length}
             </span>
           ) : null}
-          <span className={`truncate text-xs ${selectedValues.length > 0 ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>
+          <span className={`truncate text-xs ${
+            selectedValues.length > 0
+              ? (nudeTheme ? 'font-bold text-[#231B16]' : 'font-semibold text-slate-900')
+              : (nudeTheme ? 'text-[#6E5A4F]' : 'text-slate-500')
+          }`}>
             {summaryText}
           </span>
         </div>
-        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${nudeTheme ? 'text-[#2B211B]' : 'text-slate-400'} ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {/* Menu popover */}
       {isOpen && (
-        <div className="absolute top-[calc(100%+4px)] left-0 w-full min-w-[220px] bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-2 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
+        <div className={`absolute top-[calc(100%+4px)] left-0 w-full min-w-[220px] rounded-xl shadow-xl z-50 p-2 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150 ${
+          nudeTheme ? 'bg-[#FDF9F5] border-2 border-[#2B211B]' : 'bg-white border border-slate-200'
+        }`}>
           {/* Barre de recherche si plus de 5 options */}
           {normalizedOptions.length > 5 && (
             <div className="relative">
