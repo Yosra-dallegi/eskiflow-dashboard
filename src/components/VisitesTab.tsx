@@ -6,21 +6,19 @@ import {
   MapPin,
   Eye,
   Calendar,
-  User,
-  Users,
   ChevronRight,
   ChevronLeft,
   ChevronsLeft,
   ChevronsRight,
   Download,
   RefreshCw,
-  Check,
-  AlertTriangle,
   X,
   ExternalLink,
-  Navigation,
   LayoutGrid,
   Table,
+  Users,
+  Check,
+  AlertTriangle,
   TrendingUp
 } from 'lucide-react';
 import { VisiteData, VisiteClientRow, VisiteItem } from '../types/task';
@@ -46,21 +44,15 @@ interface VisitesTabProps {
   onQuickFilterConformite?: (val: string[]) => void;
 }
 
-const NUDE_COLORS = {
-  contour: '#2C221E',
-  espresso: '#231B16',
-  mocha: '#6E5A4F',
-  canvas: '#F6EFE8',
-  ivory: '#FDFBF8',
-  sand: '#F3E7DC',
-  latte: '#EFE1D2',
-  blush: '#F4E1DA',
-  sageNude: '#E7EEE5',
-  clay: '#F1D4CE',
-  ok: '#4B7A5A',
-  partial: '#C89248',
-  ko: '#B85046',
-  unvisited: '#8E7A6B'
+const PALETTE = {
+  border: '#E2E8F0',
+  text: '#0F172A',
+  muted: '#64748B',
+  ok: '#10B981',      // Emerald 500
+  partial: '#F59E0B', // Amber 500
+  ko: '#EF4444',      // Rose/Red 500
+  unvisited: '#94A3B8', // Slate 400
+  blue: '#3B82F6'
 };
 
 const fmt = (n: number) => Math.round(n || 0).toLocaleString('fr-FR');
@@ -140,7 +132,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
   const mapInstance = useRef<L.Map | null>(null);
   const layerGroup = useRef<L.LayerGroup | null>(null);
 
-  // 1. Filtrer d'abord les visites par Période (Du/Au) et Visiteur
+  // 1. Filtrer les visites par Période (Du/Au) et Visiteur
   const filteredRawVisites = useMemo(() => {
     const hasVisiteurFilter = vVisiteurs.length > 0;
     const visSet = new Set(vVisiteurs.map((v) => v.trim().toLowerCase()));
@@ -245,7 +237,6 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       };
     };
 
-    // Parcourir toute la Base Clients
     for (const c of visiteData.clients || []) {
       const code = String(c.code || '').trim();
       if (!code) continue;
@@ -284,7 +275,6 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       );
     }
 
-    // Clients visités absents de la Base Clients
     for (const [code, clientVisits] of Object.entries(visitsByCode)) {
       if (matchedCodes.has(code)) continue;
       const sample = clientVisits[0];
@@ -317,7 +307,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     return rows;
   }, [visiteData.clients, filteredRawVisites]);
 
-  // 3. Filtrer le regroupement par critères Client & Conformité
+  // 3. Filtrage
   const filteredRows = useMemo(() => {
     const q = vSearch.trim().toLowerCase();
     const hasVisiteurFilter = vVisiteurs.length > 0;
@@ -488,8 +478,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     };
   }, [filteredRows]);
 
-  // 6. Rendu des Graphiques
+  // 6. Rendu des Graphiques (Palette Fintech / SaaS épurée)
   useEffect(() => {
+    ChartJS.defaults.font.family = "'Inter', system-ui, sans-serif";
+
     if (chartGpsRef.current) {
       if (chartGpsInst.current) chartGpsInst.current.destroy();
       chartGpsInst.current = new ChartJS(chartGpsRef.current, {
@@ -499,20 +491,20 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           datasets: [
             {
               data: [metrics.totalSurSite, metrics.totalHorsZone, metrics.totalNonSpec],
-              backgroundColor: [NUDE_COLORS.ok, NUDE_COLORS.ko, NUDE_COLORS.partial],
-              borderColor: NUDE_COLORS.contour,
-              borderWidth: 1.5
+              backgroundColor: [PALETTE.ok, PALETTE.ko, PALETTE.partial],
+              borderColor: '#ffffff',
+              borderWidth: 2
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          cutout: '66%',
+          cutout: '70%',
           plugins: {
             legend: {
               position: 'bottom',
-              labels: { color: NUDE_COLORS.espresso, font: { size: 11, weight: 'bold' }, boxWidth: 12, padding: 12 }
+              labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, padding: 14, usePointStyle: true }
             }
           }
         }
@@ -533,20 +525,20 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 metrics.clientsNonConformes,
                 metrics.clientsNonVisites
               ],
-              backgroundColor: [NUDE_COLORS.ok, NUDE_COLORS.partial, NUDE_COLORS.ko, '#D8C9BC'],
-              borderColor: NUDE_COLORS.contour,
-              borderWidth: 1.5
+              backgroundColor: [PALETTE.ok, PALETTE.partial, PALETTE.ko, '#CBD5E1'],
+              borderColor: '#ffffff',
+              borderWidth: 2
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          cutout: '66%',
+          cutout: '70%',
           plugins: {
             legend: {
               position: 'bottom',
-              labels: { color: NUDE_COLORS.espresso, font: { size: 11, weight: 'bold' }, boxWidth: 12, padding: 10 }
+              labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, padding: 12, usePointStyle: true }
             }
           }
         }
@@ -564,18 +556,14 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             {
               label: 'Sur site',
               data: topVis.map((v) => v.surSite),
-              backgroundColor: NUDE_COLORS.ok,
-              borderColor: NUDE_COLORS.contour,
-              borderWidth: 1,
-              borderRadius: 5
+              backgroundColor: PALETTE.ok,
+              borderRadius: 4
             },
             {
               label: 'Hors zone',
               data: topVis.map((v) => v.horsZone),
-              backgroundColor: NUDE_COLORS.ko,
-              borderColor: NUDE_COLORS.contour,
-              borderWidth: 1,
-              borderRadius: 5
+              backgroundColor: PALETTE.ko,
+              borderRadius: 4
             }
           ]
         },
@@ -584,11 +572,11 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           responsive: true,
           maintainAspectRatio: false,
           scales: {
-            x: { stacked: true, grid: { color: 'rgba(44,34,30,0.07)' }, ticks: { color: NUDE_COLORS.espresso, font: { size: 10 } } },
-            y: { stacked: true, grid: { display: false }, ticks: { color: NUDE_COLORS.espresso, font: { size: 10, weight: 'bold' } } }
+            x: { stacked: true, grid: { color: '#F1F5F9' }, ticks: { color: PALETTE.muted, font: { size: 10 } } },
+            y: { stacked: true, grid: { display: false }, ticks: { color: PALETTE.text, font: { size: 11, weight: 'bold' } } }
           },
           plugins: {
-            legend: { position: 'bottom', labels: { color: NUDE_COLORS.espresso, font: { size: 11, weight: 'bold' }, boxWidth: 12 } }
+            legend: { position: 'bottom', labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, usePointStyle: true } }
           }
         }
       });
@@ -602,10 +590,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         data: {
           labels: topChefs.map((c) => c.chef),
           datasets: [
-            { label: 'Conformes', data: topChefs.map((c) => c.conformes), backgroundColor: NUDE_COLORS.ok, borderColor: NUDE_COLORS.contour, borderWidth: 1 },
-            { label: 'Partiels', data: topChefs.map((c) => c.partiels), backgroundColor: NUDE_COLORS.partial, borderColor: NUDE_COLORS.contour, borderWidth: 1 },
-            { label: 'Non conformes', data: topChefs.map((c) => c.nonConformes), backgroundColor: NUDE_COLORS.ko, borderColor: NUDE_COLORS.contour, borderWidth: 1 },
-            { label: 'Non visités', data: topChefs.map((c) => c.nonVisites), backgroundColor: '#D8C9BC', borderColor: NUDE_COLORS.contour, borderWidth: 1 }
+            { label: 'Conformes', data: topChefs.map((c) => c.conformes), backgroundColor: PALETTE.ok, borderRadius: 3 },
+            { label: 'Partiels', data: topChefs.map((c) => c.partiels), backgroundColor: PALETTE.partial, borderRadius: 3 },
+            { label: 'Non conformes', data: topChefs.map((c) => c.nonConformes), backgroundColor: PALETTE.ko, borderRadius: 3 },
+            { label: 'Non visités', data: topChefs.map((c) => c.nonVisites), backgroundColor: '#CBD5E1', borderRadius: 3 }
           ]
         },
         options: {
@@ -613,11 +601,11 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           responsive: true,
           maintainAspectRatio: false,
           scales: {
-            x: { stacked: true, grid: { color: 'rgba(44,34,30,0.07)' }, ticks: { color: NUDE_COLORS.espresso, font: { size: 10 } } },
-            y: { stacked: true, grid: { display: false }, ticks: { color: NUDE_COLORS.espresso, font: { size: 10, weight: 'bold' } } }
+            x: { stacked: true, grid: { color: '#F1F5F9' }, ticks: { color: PALETTE.muted, font: { size: 10 } } },
+            y: { stacked: true, grid: { display: false }, ticks: { color: PALETTE.text, font: { size: 11, weight: 'bold' } } }
           },
           plugins: {
-            legend: { position: 'bottom', labels: { color: NUDE_COLORS.espresso, font: { size: 11, weight: 'bold' }, boxWidth: 10 } }
+            legend: { position: 'bottom', labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, usePointStyle: true } }
           }
         }
       });
@@ -631,7 +619,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     };
   }, [metrics]);
 
-  // 7. Carte interactive Leaflet (Base Client + Pointages Visites GPS)
+  // 7. Carte interactive Leaflet (OpenStreetMap sans clé API)
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
@@ -649,7 +637,6 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       layerGroup.current.clearLayers();
       const boundsPoints: [number, number][] = [];
 
-      // Couche Clients Base (colorée par conformité)
       if (mapLayerMode === 'clients' || mapLayerMode === 'both') {
         const locatedClients = filteredRows.filter(
           (r) =>
@@ -659,30 +646,29 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             Math.abs(r.clientLng) <= 180 &&
             !(Math.abs(r.clientLat) < 0.001 && Math.abs(r.clientLng) < 0.001)
         );
-        // Prioriser les clients visités en premier pour ne pas les couper si > 1800
         const prioritized = [...locatedClients].sort((a, b) => b.nbVisites - a.nbVisites).slice(0, 1800);
 
         for (const r of prioritized) {
           const fill =
             r.statutConformite === 'Conforme (Sur site)'
-              ? NUDE_COLORS.ok
+              ? PALETTE.ok
               : r.statutConformite === 'Partiellement conforme'
-              ? NUDE_COLORS.partial
+              ? PALETTE.partial
               : r.statutConformite === 'Non conforme (Hors zone)'
-              ? NUDE_COLORS.ko
-              : NUDE_COLORS.unvisited;
+              ? PALETTE.ko
+              : PALETTE.unvisited;
 
           const marker = L.circleMarker([r.clientLat, r.clientLng], {
-            radius: r.nbVisites > 0 ? 6.5 : 4.5,
-            color: NUDE_COLORS.contour,
+            radius: r.nbVisites > 0 ? 6 : 4.5,
+            color: '#FFFFFF',
             weight: 1.5,
             fillColor: fill,
-            fillOpacity: r.nbVisites > 0 ? 0.92 : 0.65
+            fillOpacity: r.nbVisites > 0 ? 0.92 : 0.7
           });
 
           marker.bindTooltip(
-            `<div style="font-family:sans-serif;font-size:11px;line-height:1.4">
-              <b>${r.nom}</b> <span style="opacity:0.75">(#${r.code})</span><br/>
+            `<div style="font-family:Inter,sans-serif;font-size:11px;line-height:1.45">
+              <b>${r.nom}</b> <span style="opacity:0.7">(#${r.code})</span><br/>
               Zone: ${r.chef} · Rep: ${r.repr}<br/>
               <b>${r.nbVisites} visite(s)</b> · ${r.nbSurSite} ✅ / ${r.nbHorsZone} ❌<br/>
               Statut: <b>${r.statutConformite}</b>
@@ -695,11 +681,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         }
       }
 
-      // Couche Pointages Visites GPS (coordonnées réelles du terrain)
       if (mapLayerMode === 'visites' || mapLayerMode === 'both') {
-        const clientLookup = new Map<string, VisiteClientRow>();
-        filteredRows.forEach((r) => clientLookup.set(r.code, r));
-
         const locatedVisits: Array<{ vis: VisiteItem; row?: VisiteClientRow }> = [];
         for (const r of filteredRows) {
           for (const v of r.visites) {
@@ -714,10 +696,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           const isOk = vis.statutGps === 'Sur site';
           const marker = L.circleMarker([vis.lat!, vis.lng!], {
             radius: mapLayerMode === 'both' ? 4 : 5.5,
-            color: NUDE_COLORS.contour,
+            color: '#FFFFFF',
             weight: 1.2,
-            fillColor: isOk ? '#2E8B57' : '#D94B43',
-            fillOpacity: 0.85
+            fillColor: isOk ? PALETTE.ok : PALETTE.ko,
+            fillOpacity: 0.9
           });
 
           const dist =
@@ -726,7 +708,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
               : null;
 
           marker.bindTooltip(
-            `<div style="font-family:sans-serif;font-size:11px;line-height:1.4">
+            `<div style="font-family:Inter,sans-serif;font-size:11px;line-height:1.45">
               <b>Pointage ${isOk ? '✅ Sur site' : '❌ Hors zone'}</b><br/>
               Client: ${row?.nom || vis.clientNom || vis.codeClient} (#${vis.codeClient})<br/>
               Date: ${frDate(vis.date)} · Par: ${resolveVisitorDisplayName(vis.visiteurEmail, vis.visiteurNom)}<br/>
@@ -739,7 +721,6 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           }
           layerGroup.current.addLayer(marker);
 
-          // Tracer un fin trait pointillé entre client et pointage si mode "both" et écart existant
           if (mapLayerMode === 'both' && row && row.clientLat && row.clientLng && dist != null && dist > 150) {
             const line = L.polyline(
               [
@@ -747,7 +728,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 [vis.lat!, vis.lng!]
               ],
               {
-                color: isOk ? NUDE_COLORS.ok : NUDE_COLORS.ko,
+                color: isOk ? PALETTE.ok : PALETTE.ko,
                 weight: 1.2,
                 dashArray: '4 4',
                 opacity: 0.55
@@ -769,46 +750,47 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     }
   }, [filteredRows, mapLayerMode]);
 
-  // Pagination slice
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const startIdx = (safePage - 1) * pageSize;
   const paginatedRows = sortedRows.slice(startIdx, startIdx + pageSize);
 
   const conformiteBadge = (status: VisiteClientRow['statutConformite']) => {
-    if (status === 'Conforme (Sur site)') return 'bg-[#DCE8DC] text-[#1C4026] border-[#2C221E]';
-    if (status === 'Partiellement conforme') return 'bg-[#F5E7CE] text-[#5C3D0C] border-[#2C221E]';
-    if (status === 'Non conforme (Hors zone)') return 'bg-[#F2D5CF] text-[#6B1F1B] border-[#2C221E]';
-    return 'bg-[#EBE2D9] text-[#4C3F37] border-[#2C221E]';
+    if (status === 'Conforme (Sur site)') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (status === 'Partiellement conforme') return 'bg-amber-50 text-amber-700 border-amber-200';
+    if (status === 'Non conforme (Hors zone)') return 'bg-rose-50 text-rose-700 border-rose-200';
+    return 'bg-slate-100 text-slate-600 border-slate-200';
   };
 
   return (
-    <div className="space-y-4 text-[#231B16]">
-      {/* Hero Confidential Header — Modern Nude + Dark Contour */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#FDFBF8] via-[#F8EFE6] to-[#F1E2D4] border-[1.5px] border-[#2C221E] p-4 sm:p-5 shadow-[0_10px_28px_-10px_rgba(44,34,30,0.16)] flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#2C221E] text-[#FAF3EC] tracking-wide">
-              <Lock className="w-3 h-3 text-[#E7C6B1]" />
+    <div className="space-y-4 text-slate-900 font-['Inter',sans-serif]">
+      {/* Header épuré style SaaS Fintech */}
+      <div className="rounded-2xl bg-white border border-slate-200/90 p-4 sm:p-5 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#0B0F17] text-emerald-400">
+              <Lock className="w-3 h-3" />
               CONFIDENTIEL DIRECTION
             </span>
+            <span className="text-[11px] text-slate-500 font-medium">
+              Mise à jour : <span className="font-semibold text-slate-700">{visiteData.maj || 'En cours…'}</span>
+            </span>
           </div>
-          <h2 className="text-lg sm:text-xl font-extrabold text-[#231B16] tracking-tight">
-            Rapprochement Base Clients &amp; Conformité des Visites Terrain
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+            Rapprochement Base Clients &amp; Conformité des Visites
           </h2>
-          <p className="text-xs text-[#6E5A4F]">
-            Regroupement par client : <strong className="text-[#231B16]">{fmt(visiteData.clients?.length || 0)}</strong> clients Base (Google Sheet) ↔{' '}
-            <strong className="text-[#231B16]">{fmt(visiteData.visites?.length || 0)}</strong> visites · Mise à jour :{' '}
-            <span className="font-semibold text-[#231B16]">{visiteData.maj || 'Synchronisation…'}</span>
+          <p className="text-xs text-slate-500">
+            Regroupement par client : <strong className="text-slate-800 tabular-nums">{fmt(visiteData.clients?.length || 0)}</strong> clients Base ↔{' '}
+            <strong className="text-slate-800 tabular-nums">{fmt(visiteData.visites?.length || 0)}</strong> visites enregistrées
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold bg-[#FAF3EC] hover:bg-[#EFE1D2] text-[#231B16] border-[1.5px] border-[#2C221E] shadow-xs transition cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs transition cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>{isLoading ? 'Synchronisation...' : 'Actualiser Google Sheet'}</span>
@@ -817,90 +799,106 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           <button
             type="button"
             onClick={() => exportVisitesReconciliationExcel(sortedRows)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold bg-[#2C221E] hover:bg-[#3F312B] text-[#FDFBF8] border-[1.5px] border-[#2C221E] shadow-sm transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-[#E7C6B1]" />
+            <Download className="w-3.5 h-3.5" />
             <span>Exporter Excel</span>
           </button>
         </div>
       </div>
 
-      {/* 6 KPI Cards — Modern Nude Palette with Dark Contours */}
+      {/* 6 KPI Cards — Blanc épuré + Bordure ardoise fine + Badges Émeraude / Rose / Ambre */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {[
           {
-            title: 'Base Clients',
+            title: 'Clients Base',
             value: fmt(metrics.totalClients),
-            sub: `${fmt(metrics.clientsActifs)} actifs · ${fmt(metrics.totalClients - metrics.clientsActifs)} inactifs`,
-            bg: 'from-[#FDFBF8] to-[#F5EAE0]',
-            valColor: 'text-[#231B16]',
-            iconBg: 'bg-[#EFE1D2]'
+            badge: `${fmt(metrics.clientsActifs)} actifs`,
+            badgeClass: 'bg-slate-100 text-slate-700',
+            sub: `${fmt(metrics.totalClients - metrics.clientsActifs)} non actifs`,
+            icon: Users,
+            iconClass: 'text-slate-600 bg-slate-100'
           },
           {
             title: 'Clients Visités',
             value: fmt(metrics.clientsVisites),
-            sub: `${pct(metrics.clientsVisites, metrics.totalClients)}% couverture base`,
-            bg: 'from-[#F6FAF6] to-[#E6EFE5]',
-            valColor: 'text-[#1C4026]',
-            iconBg: 'bg-[#DCE8DC]'
+            badge: `${pct(metrics.clientsVisites, metrics.totalClients)}%`,
+            badgeClass: 'bg-emerald-50 text-emerald-700',
+            sub: 'Couverture Base Client',
+            icon: Check,
+            iconClass: 'text-emerald-600 bg-emerald-50'
           },
           {
             title: 'Non Visités (0)',
             value: fmt(metrics.clientsNonVisites),
-            sub: `${pct(metrics.clientsNonVisites, metrics.totalClients)}% sans visite`,
-            bg: 'from-[#FCF6F4] to-[#F4E1DA]',
-            valColor: 'text-[#6B1F1B]',
-            iconBg: 'bg-[#F2D5CF]'
+            badge: `${pct(metrics.clientsNonVisites, metrics.totalClients)}%`,
+            badgeClass: 'bg-rose-50 text-rose-700',
+            sub: 'Sans aucune visite',
+            icon: AlertTriangle,
+            iconClass: 'text-rose-600 bg-rose-50'
           },
           {
             title: 'Total Visites',
             value: fmt(metrics.totalVisites),
-            sub: `Moy. ${metrics.avgVisitesParClient} visite / client`,
-            bg: 'from-[#FAF4ED] to-[#EFE1D2]',
-            valColor: 'text-[#231B16]',
-            iconBg: 'bg-[#E5D3C0]'
+            badge: `${metrics.avgVisitesParClient}/clt`,
+            badgeClass: 'bg-blue-50 text-blue-700',
+            sub: 'Moyenne par client visité',
+            icon: TrendingUp,
+            iconClass: 'text-blue-600 bg-blue-50'
           },
           {
             title: 'Visites Sur Site',
             value: fmt(metrics.totalSurSite),
-            sub: `${pct(metrics.totalSurSite, metrics.totalVisites)}% Conformité GPS`,
-            bg: 'from-[#F4FAF5] to-[#DCE8DC]',
-            valColor: 'text-[#1C4026]',
-            iconBg: 'bg-[#C8DFCA]'
+            badge: `${pct(metrics.totalSurSite, metrics.totalVisites)}%`,
+            badgeClass: 'bg-emerald-50 text-emerald-700',
+            sub: 'Taux conformité GPS',
+            icon: MapPin,
+            iconClass: 'text-emerald-600 bg-emerald-50'
           },
           {
             title: 'Visites Hors Zone',
             value: fmt(metrics.totalHorsZone),
-            sub: `dont ${fmt(metrics.totalSansGps)} sans GPS (0,0)`,
-            bg: 'from-[#FDF4F2] to-[#F2D5CF]',
-            valColor: 'text-[#6B1F1B]',
-            iconBg: 'bg-[#EBC0B8]'
+            badge: `${pct(metrics.totalHorsZone, metrics.totalVisites)}%`,
+            badgeClass: 'bg-rose-50 text-rose-700',
+            sub: `dont ${fmt(metrics.totalSansGps)} sans GPS`,
+            icon: AlertTriangle,
+            iconClass: 'text-rose-600 bg-rose-50'
           }
-        ].map((kpi) => (
-          <div
-            key={kpi.title}
-            className={`rounded-2xl bg-gradient-to-br ${kpi.bg} border-[1.5px] border-[#2C221E] p-3.5 shadow-[0_6px_16px_-8px_rgba(44,34,30,0.18)] flex flex-col justify-between transition hover:-translate-y-0.5`}
-          >
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6E5A4F]">{kpi.title}</span>
-              <span className={`w-2.5 h-2.5 rounded-full border border-[#2C221E] ${kpi.iconBg}`} />
+        ].map((kpi) => {
+          const IconComp = kpi.icon;
+          return (
+            <div
+              key={kpi.title}
+              className="rounded-2xl bg-white border border-slate-200/90 p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between hover:border-slate-300 transition"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-xs font-medium text-slate-500">{kpi.title}</span>
+                <span className={`w-6 h-6 rounded-lg flex items-center justify-center ${kpi.iconClass}`}>
+                  <IconComp className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2 mt-2 flex-wrap">
+                <span className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{kpi.value}</span>
+                <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${kpi.badgeClass}`}>
+                  {kpi.badge}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1 truncate">{kpi.sub}</div>
             </div>
-            <div className={`text-2xl font-black tracking-tight mt-1.5 ${kpi.valColor}`}>{kpi.value}</div>
-            <div className="text-[11px] font-semibold text-[#5E4D44] mt-1 truncate">{kpi.sub}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Quick Filter Pills */}
       {onQuickFilterConformite && (
-        <div className="flex items-center gap-2 flex-wrap bg-[#FDFBF8] border-[1.5px] border-[#2C221E] rounded-2xl p-2.5 shadow-xs">
-          <span className="text-xs font-bold text-[#6E5A4F] px-1.5">Filtre rapide :</span>
+        <div className="flex items-center gap-2 flex-wrap bg-white border border-slate-200/90 rounded-2xl p-2.5 shadow-2xs">
+          <span className="text-xs font-semibold text-slate-500 px-1.5">Conformité :</span>
           {[
-            { label: `Tous (${fmt(allReconciledRows.length)})`, val: [] as string[], style: 'bg-[#F3E7DC] text-[#231B16]' },
-            { label: `✅ Conformes (${fmt(metrics.clientsConformes)})`, val: ['Conforme (Sur site)'], style: 'bg-[#DCE8DC] text-[#1C4026]' },
-            { label: `⚠️ Partiels (${fmt(metrics.clientsPartiels)})`, val: ['Partiellement conforme'], style: 'bg-[#F5E7CE] text-[#5C3D0C]' },
-            { label: `❌ Hors zone (${fmt(metrics.clientsNonConformes)})`, val: ['Non conforme (Hors zone)'], style: 'bg-[#F2D5CF] text-[#6B1F1B]' },
-            { label: `⭕ Non visités (${fmt(metrics.clientsNonVisites)})`, val: ['Non visité'], style: 'bg-[#EBE2D9] text-[#4C3F37]' }
+            { label: `Tous (${fmt(allReconciledRows.length)})`, val: [] as string[], activeCls: 'bg-[#0B0F17] text-white border-[#0B0F17]' },
+            { label: `Conformes (${fmt(metrics.clientsConformes)})`, val: ['Conforme (Sur site)'], activeCls: 'bg-emerald-600 text-white border-emerald-600' },
+            { label: `Partiels (${fmt(metrics.clientsPartiels)})`, val: ['Partiellement conforme'], activeCls: 'bg-amber-500 text-white border-amber-500' },
+            { label: `Hors zone (${fmt(metrics.clientsNonConformes)})`, val: ['Non conforme (Hors zone)'], activeCls: 'bg-rose-600 text-white border-rose-600' },
+            { label: `Non visités (${fmt(metrics.clientsNonVisites)})`, val: ['Non visité'], activeCls: 'bg-slate-700 text-white border-slate-700' }
           ].map((btn) => {
             const active =
               btn.val.length === 0
@@ -911,10 +909,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 key={btn.label}
                 type="button"
                 onClick={() => onQuickFilterConformite(btn.val)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border-[1.5px] border-[#2C221E] transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer tabular-nums ${
                   active
-                    ? 'bg-[#2C221E] text-[#FDFBF8] shadow-xs'
-                    : `${btn.style} hover:opacity-85`
+                    ? btn.activeCls
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
                 {btn.label}
@@ -924,22 +922,22 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         </div>
       )}
 
-      {/* Carte Interactive GPS — Rapprochement & Conformité */}
-      <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_10px_28px_-10px_rgba(44,34,30,0.14)]">
+      {/* Carte Interactive GPS */}
+      <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
         <div className="flex items-center justify-between flex-wrap gap-3 mb-3">
           <div>
-            <h3 className="text-sm sm:text-base font-extrabold text-[#231B16] flex items-center gap-2">
-              <span className="w-7 h-7 rounded-xl bg-[#EFE1D2] border border-[#2C221E] flex items-center justify-center">
-                <MapPin className="w-4 h-4 text-[#2C221E]" />
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center">
+                <MapPin className="w-4 h-4" />
               </span>
               <span>Cartographie de Conformité &amp; Pointages GPS</span>
             </h3>
-            <p className="text-xs text-[#6E5A4F] mt-0.5">
-              {fmt(metrics.clientsLocalises)} clients géolocalisés sur {fmt(metrics.totalClients)} · Cliquez sur un point pour ouvrir la fiche détaillée
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              {fmt(metrics.clientsLocalises)} clients géolocalisés sur {fmt(metrics.totalClients)} · Cliquez sur un marqueur pour consulter le détail
             </p>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#F3E7DC] p-1 rounded-xl border-[1.5px] border-[#2C221E]">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
             {[
               { id: 'clients' as const, label: 'Clients (Base)' },
               { id: 'visites' as const, label: 'Pointages Visites' },
@@ -949,10 +947,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 key={m.id}
                 type="button"
                 onClick={() => setMapLayerMode(m.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   mapLayerMode === m.id
-                    ? 'bg-[#2C221E] text-[#FDFBF8] shadow-xs'
-                    : 'text-[#231B16] hover:bg-[#FDFBF8]/70'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {m.label}
@@ -963,27 +961,27 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
 
         <div
           ref={mapContainerRef}
-          className="h-[380px] sm:h-[430px] w-full rounded-2xl z-0 overflow-hidden border-[1.5px] border-[#2C221E]"
+          className="h-[380px] sm:h-[430px] w-full rounded-xl z-0 overflow-hidden border border-slate-200"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#5E4D44] mt-3 pt-2.5 border-t border-[#2C221E]/15">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 mt-3 pt-2.5 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-4">
-            <span className="flex items-center gap-1.5 font-semibold">
-              <span className="w-3 h-3 rounded-full bg-[#4B7A5A] border border-[#2C221E]" /> Conforme (Sur site)
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Conforme (Sur site)
             </span>
-            <span className="flex items-center gap-1.5 font-semibold">
-              <span className="w-3 h-3 rounded-full bg-[#C89248] border border-[#2C221E]" /> Partiel
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Partiel
             </span>
-            <span className="flex items-center gap-1.5 font-semibold">
-              <span className="w-3 h-3 rounded-full bg-[#B85046] border border-[#2C221E]" /> Hors zone
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500" /> Hors zone
             </span>
-            <span className="flex items-center gap-1.5 font-semibold">
-              <span className="w-3 h-3 rounded-full bg-[#8E7A6B] border border-[#2C221E]" /> Non visité
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-slate-400" /> Non visité
             </span>
           </div>
           {mapLayerMode === 'both' && (
-            <span className="text-[11px] font-semibold text-[#6E5A4F]">
-              Les pointillés relient la position client au pointage terrain lorsque l&apos;écart dépasse 150 m.
+            <span className="text-[11px] text-slate-500">
+              Les pointillés relient la position client au pointage terrain si l&apos;écart dépasse 150 m.
             </span>
           )}
         </div>
@@ -991,10 +989,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
 
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_8px_22px_-10px_rgba(44,34,30,0.14)]">
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-extrabold text-[#231B16]">Conformité GPS des Visites</h3>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F3E7DC] border border-[#2C221E]">
+            <h3 className="text-sm font-bold text-slate-900">Conformité GPS des Visites</h3>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
               {fmt(metrics.totalVisites)} visites
             </span>
           </div>
@@ -1003,10 +1001,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           </div>
         </div>
 
-        <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_8px_22px_-10px_rgba(44,34,30,0.14)]">
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-extrabold text-[#231B16]">Couverture Base Clients</h3>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F3E7DC] border border-[#2C221E]">
+            <h3 className="text-sm font-bold text-slate-900">Couverture Base Clients</h3>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
               {fmt(metrics.totalClients)} clients
             </span>
           </div>
@@ -1015,10 +1013,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           </div>
         </div>
 
-        <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_8px_22px_-10px_rgba(44,34,30,0.14)]">
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-extrabold text-[#231B16]">Top Visiteurs — Sur site vs Hors zone</h3>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F3E7DC] border border-[#2C221E]">
+            <h3 className="text-sm font-bold text-slate-900">Top Visiteurs — Sur site vs Hors zone</h3>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
               {metrics.byVisitor.length} visiteurs
             </span>
           </div>
@@ -1027,10 +1025,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           </div>
         </div>
 
-        <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_8px_22px_-10px_rgba(44,34,30,0.14)]">
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-extrabold text-[#231B16]">Couverture par Zone / Responsable</h3>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F3E7DC] border border-[#2C221E]">
+            <h3 className="text-sm font-bold text-slate-900">Couverture par Zone / Responsable</h3>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
               {metrics.byChef.length} zones
             </span>
           </div>
@@ -1041,50 +1039,50 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       </div>
 
       {/* Synthèse Rapprochement par Zone */}
-      <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_8px_22px_-10px_rgba(44,34,30,0.14)]">
+      <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-extrabold text-[#231B16]">Synthèse Conformité &amp; Couverture par Zone</h3>
+          <h3 className="text-sm font-bold text-slate-900">Synthèse Conformité &amp; Couverture par Zone</h3>
           <button
             type="button"
             onClick={() => setShowZoneSummary((s) => !s)}
-            className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#F3E7DC] border border-[#2C221E] cursor-pointer hover:bg-[#E7D6C6] transition"
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition"
           >
-            {showZoneSummary ? 'Masquer tableau zone' : 'Afficher synthèse par zone'}
+            {showZoneSummary ? 'Masquer' : 'Afficher synthèse'}
           </button>
         </div>
         {showZoneSummary && (
-          <div className="mt-3 overflow-x-auto max-h-[280px] rounded-2xl border-[1.5px] border-[#2C221E]">
+          <div className="mt-3 overflow-x-auto max-h-[280px] rounded-xl border border-slate-200">
             <table className="w-full text-xs text-left border-collapse">
-              <thead className="bg-[#2C221E] text-[#FDFBF8] sticky top-0">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0 text-[11px] uppercase tracking-wider">
                 <tr>
-                  <th className="py-2.5 px-3 font-bold">Chef de Zone</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Clients Base</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Visités</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Non visités</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Couverture</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Total Visites</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Sur site ✅</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Hors zone ❌</th>
-                  <th className="py-2.5 px-3 text-right font-bold">Conformité GPS</th>
+                  <th className="py-2.5 px-3 font-semibold">Chef de Zone</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Clients Base</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Visités</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Non visités</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Couverture</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Total Visites</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Sur site</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Hors zone</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Conformité</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2C221E]/15 bg-[#FDFBF8]">
+              <tbody className="divide-y divide-slate-100 bg-white tabular-nums">
                 {metrics.byChef.map((c) => {
                   const cov = pct(c.visitesClients, c.clients);
                   const conf = pct(c.surSite, c.totalVisites);
                   return (
-                    <tr key={c.chef} className="hover:bg-[#F5EBE1] transition">
-                      <td className="py-2 px-3 font-bold text-[#231B16]">{c.chef}</td>
-                      <td className="py-2 px-3 text-right font-mono font-bold">{fmt(c.clients)}</td>
-                      <td className="py-2 px-3 text-right font-mono font-bold text-[#1C4026]">{fmt(c.visitesClients)}</td>
-                      <td className="py-2 px-3 text-right font-mono text-[#6B1F1B]">{fmt(c.nonVisites)}</td>
-                      <td className="py-2 px-3 text-right font-mono font-bold">{cov}%</td>
-                      <td className="py-2 px-3 text-right font-mono font-bold">{fmt(c.totalVisites)}</td>
-                      <td className="py-2 px-3 text-right font-mono font-bold text-[#1C4026]">{fmt(c.surSite)}</td>
-                      <td className="py-2 px-3 text-right font-mono text-[#6B1F1B]">{fmt(c.horsZone)}</td>
+                    <tr key={c.chef} className="hover:bg-slate-50/80 transition">
+                      <td className="py-2 px-3 font-semibold text-slate-900">{c.chef}</td>
+                      <td className="py-2 px-3 text-right font-semibold text-slate-700">{fmt(c.clients)}</td>
+                      <td className="py-2 px-3 text-right font-semibold text-emerald-700">{fmt(c.visitesClients)}</td>
+                      <td className="py-2 px-3 text-right text-rose-600">{fmt(c.nonVisites)}</td>
+                      <td className="py-2 px-3 text-right font-semibold">{cov}%</td>
+                      <td className="py-2 px-3 text-right font-semibold">{fmt(c.totalVisites)}</td>
+                      <td className="py-2 px-3 text-right font-semibold text-emerald-700">{fmt(c.surSite)}</td>
+                      <td className="py-2 px-3 text-right text-rose-600">{fmt(c.horsZone)}</td>
                       <td className="py-2 px-3 text-right">
-                        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border border-[#2C221E] ${
-                          conf >= 50 ? 'bg-[#DCE8DC] text-[#1C4026]' : conf > 0 ? 'bg-[#F5E7CE] text-[#5C3D0C]' : 'bg-[#F2D5CF] text-[#6B1F1B]'
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          conf >= 50 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : conf > 0 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200'
                         }`}>
                           {c.totalVisites > 0 ? `${conf}%` : '—'}
                         </span>
@@ -1098,25 +1096,25 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         )}
       </div>
 
-      {/* Regroupement par Client — Tableau ou Cartes */}
-      <div className="rounded-3xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-4 shadow-[0_10px_28px_-10px_rgba(44,34,30,0.14)]">
+      {/* Regroupement par Client — Tableau / Cartes */}
+      <div className="rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-sm sm:text-base font-extrabold text-[#231B16]">
-              Regroupement par Client (Rapprochement Base Client ↔ Visite)
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              Regroupement par Client (Base Client ↔ Visite)
             </h3>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#2C221E] text-[#FDFBF8]">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
               {fmt(sortedRows.length)} client{sortedRows.length > 1 ? 's' : ''}
             </span>
           </div>
 
           <div className="flex items-center gap-2 text-xs flex-wrap">
-            <div className="flex items-center gap-1 bg-[#F3E7DC] p-0.5 rounded-xl border border-[#2C221E]">
+            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl border border-slate-200">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
-                  viewMode === 'table' ? 'bg-[#2C221E] text-[#FDFBF8]' : 'text-[#231B16]'
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  viewMode === 'table' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                 }`}
               >
                 <Table className="w-3.5 h-3.5" />
@@ -1125,8 +1123,8 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('cards')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
-                  viewMode === 'cards' ? 'bg-[#2C221E] text-[#FDFBF8]' : 'text-[#231B16]'
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  viewMode === 'cards' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -1137,7 +1135,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-[#F3E7DC] border border-[#2C221E] rounded-xl px-2.5 py-1.5 font-bold text-[#231B16] focus:outline-none cursor-pointer"
+              className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold text-slate-700 focus:outline-none cursor-pointer"
             >
               <option value="nbVisites">Tri : Nb visites</option>
               <option value="taux">Tri : Conformité GPS</option>
@@ -1149,7 +1147,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             <button
               type="button"
               onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
-              className="px-2.5 py-1.5 rounded-xl bg-[#F3E7DC] border border-[#2C221E] font-bold cursor-pointer hover:bg-[#E7D6C6]"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"
             >
               {sortDir === 'desc' ? '↓ Desc' : '↑ Asc'}
             </button>
@@ -1160,7 +1158,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 setPageSize(Number(e.target.value));
                 setCurrentPage(1);
               }}
-              className="bg-[#F3E7DC] border border-[#2C221E] rounded-xl px-2 py-1.5 font-bold text-[#231B16] focus:outline-none cursor-pointer"
+              className="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 font-semibold text-slate-700 focus:outline-none cursor-pointer"
             >
               <option value={25}>25 / p.</option>
               <option value={50}>50 / p.</option>
@@ -1170,11 +1168,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           </div>
         </div>
 
-        {/* Vue Cartes Moderne */}
         {viewMode === 'cards' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {paginatedRows.length === 0 ? (
-              <div className="col-span-full py-10 text-center text-[#6E5A4F] font-semibold">
+              <div className="col-span-full py-10 text-center text-slate-400 font-medium">
                 {isLoading ? 'Synchronisation en cours…' : 'Aucun client ne correspond aux filtres.'}
               </div>
             ) : (
@@ -1182,72 +1179,71 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 <div
                   key={r.code}
                   onClick={() => setSelectedClient(r)}
-                  className="rounded-2xl bg-[#FAF4ED] hover:bg-[#F3E7DC] border-[1.5px] border-[#2C221E] p-3.5 transition cursor-pointer flex flex-col justify-between gap-2.5 shadow-xs"
+                  className="rounded-xl bg-white hover:bg-slate-50/70 border border-slate-200 p-3.5 transition cursor-pointer flex flex-col justify-between gap-2.5 shadow-2xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-extrabold text-sm text-[#231B16] truncate">{r.nom}</div>
-                      <div className="text-[11px] font-mono text-[#6E5A4F]">
+                      <div className="font-semibold text-sm text-slate-900 truncate">{r.nom}</div>
+                      <div className="text-[11px] font-mono text-slate-500">
                         #{r.code} · {r.statutClient} {r.classe !== '—' ? `· Cl. ${r.classe}` : ''}
                       </div>
                     </div>
-                    <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${conformiteBadge(r.statutConformite)}`}>
+                    <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${conformiteBadge(r.statutConformite)}`}>
                       {r.statutConformite}
                     </span>
                   </div>
 
-                  <div className="text-[11px] text-[#5E4D44] truncate">
+                  <div className="text-[11px] text-slate-500 truncate">
                     {r.chef} · {r.cdr} · {r.repr}
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-[#2C221E]/15 text-xs">
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs tabular-nums">
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-lg bg-[#2C221E] text-[#FDFBF8] font-mono font-bold">
+                      <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-semibold">
                         {r.nbVisites} vis.
                       </span>
                       {r.nbVisites > 0 && (
-                        <span className="font-bold">
-                          <span className="text-[#1C4026]">✅ {r.nbSurSite}</span> /{' '}
-                          <span className="text-[#6B1F1B]">❌ {r.nbHorsZone}</span> ({r.tauxConformite}%)
+                        <span className="font-semibold">
+                          <span className="text-emerald-600">{r.nbSurSite} ok</span> ·{' '}
+                          <span className="text-rose-600">{r.nbHorsZone} hz</span> ({r.tauxConformite}%)
                         </span>
                       )}
                     </div>
-                    <span className="font-mono font-bold text-[#231B16]">{fmt(r.ca26)} TND</span>
+                    <span className="font-semibold text-slate-900">{fmt(r.ca26)} TND</span>
                   </div>
                 </div>
               ))
             )}
           </div>
         ) : (
-          /* Vue Tableau */
-          <div className="overflow-x-auto rounded-2xl border-[1.5px] border-[#2C221E]">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-xs text-left border-collapse">
-              <thead className="bg-[#2C221E] text-[#FDFBF8]">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 text-[11px] uppercase tracking-wider">
                 <tr>
-                  <th onClick={() => handleSort('nom')} className="py-3 px-3 font-bold cursor-pointer hover:text-[#E7C6B1] whitespace-nowrap">
-                    Client (Base Clients) {sortBy === 'nom' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+                  <th onClick={() => handleSort('nom')} className="py-3 px-3 font-semibold cursor-pointer hover:text-slate-900 whitespace-nowrap">
+                    Client {sortBy === 'nom' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                   </th>
-                  <th className="py-3 px-3 font-bold whitespace-nowrap">Zone · Représentant</th>
-                  <th onClick={() => handleSort('nbVisites')} className="py-3 px-3 text-center font-bold cursor-pointer hover:text-[#E7C6B1] whitespace-nowrap">
-                    Nb Visites {sortBy === 'nbVisites' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+                  <th className="py-3 px-3 font-semibold whitespace-nowrap">Zone · Représentant</th>
+                  <th onClick={() => handleSort('nbVisites')} className="py-3 px-3 text-center font-semibold cursor-pointer hover:text-slate-900 whitespace-nowrap">
+                    Visites {sortBy === 'nbVisites' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                   </th>
-                  <th onClick={() => handleSort('taux')} className="py-3 px-3 font-bold cursor-pointer hover:text-[#E7C6B1] whitespace-nowrap">
+                  <th onClick={() => handleSort('taux')} className="py-3 px-3 font-semibold cursor-pointer hover:text-slate-900 whitespace-nowrap">
                     Conformité GPS {sortBy === 'taux' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                   </th>
-                  <th className="py-3 px-3 font-bold whitespace-nowrap">Statut Conformité</th>
-                  <th onClick={() => handleSort('derniereVisite')} className="py-3 px-3 font-bold cursor-pointer hover:text-[#E7C6B1] whitespace-nowrap">
-                    Dernière visite &amp; Visiteur(s) {sortBy === 'derniereVisite' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+                  <th className="py-3 px-3 font-semibold whitespace-nowrap">Statut</th>
+                  <th onClick={() => handleSort('derniereVisite')} className="py-3 px-3 font-semibold cursor-pointer hover:text-slate-900 whitespace-nowrap">
+                    Dernière visite {sortBy === 'derniereVisite' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                   </th>
-                  <th onClick={() => handleSort('ca26')} className="py-3 px-3 text-right font-bold cursor-pointer hover:text-[#E7C6B1] whitespace-nowrap">
-                    CA 2026 / Frigos {sortBy === 'ca26' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+                  <th onClick={() => handleSort('ca26')} className="py-3 px-3 text-right font-semibold cursor-pointer hover:text-slate-900 whitespace-nowrap">
+                    CA 2026 {sortBy === 'ca26' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                   </th>
-                  <th className="py-3 px-3 text-center font-bold">Détail</th>
+                  <th className="py-3 px-3 text-center font-semibold">Détail</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2C221E]/15 bg-[#FDFBF8]">
+              <tbody className="divide-y divide-slate-100 bg-white tabular-nums">
                 {paginatedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-[#6E5A4F] font-semibold">
+                    <td colSpan={8} className="py-10 text-center text-slate-400 font-medium">
                       {isLoading
                         ? 'Chargement et rapprochement en direct de la Base Clients et des Visites...'
                         : 'Aucun client ne correspond aux filtres sélectionnés.'}
@@ -1258,78 +1254,78 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                     <tr
                       key={r.code}
                       onClick={() => setSelectedClient(r)}
-                      className="hover:bg-[#F3E7DC]/70 transition cursor-pointer"
+                      className="hover:bg-slate-50/80 transition cursor-pointer"
                     >
                       <td className="py-2.5 px-3 max-w-[260px]">
-                        <div className="font-extrabold text-[#231B16] truncate" title={r.nom}>
+                        <div className="font-semibold text-slate-900 truncate" title={r.nom}>
                           {r.nom}
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                          <span className="font-mono text-[10px] font-bold px-1.5 rounded bg-[#EFE1D2] border border-[#2C221E]/70">
+                          <span className="font-mono text-[10px] font-medium px-1.5 rounded bg-slate-100 text-slate-600">
                             #{r.code}
                           </span>
-                          <span className={`text-[10px] font-bold px-1.5 rounded border border-[#2C221E]/70 ${
-                            r.statutClient.toLowerCase() === 'actif' ? 'bg-[#DCE8DC] text-[#1C4026]' : 'bg-[#EBE2D9] text-[#4C3F37]'
+                          <span className={`text-[10px] font-medium px-1.5 rounded ${
+                            r.statutClient.toLowerCase() === 'actif' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
                           }`}>
                             {r.statutClient}
                           </span>
                           {r.classe && r.classe !== '—' && (
-                            <span className="text-[10px] font-bold text-[#6E5A4F]">Cl. {r.classe}</span>
+                            <span className="text-[10px] text-slate-400">Cl. {r.classe}</span>
                           )}
                         </div>
                       </td>
 
                       <td className="py-2.5 px-3 max-w-[200px]">
-                        <div className="font-bold text-[#231B16] truncate">{r.chef}</div>
-                        <div className="text-[11px] text-[#6E5A4F] truncate">
+                        <div className="font-medium text-slate-800 truncate">{r.chef}</div>
+                        <div className="text-[11px] text-slate-500 truncate">
                           {r.cdr !== '—' ? `${r.cdr} · ` : ''}{r.repr}
                         </div>
                       </td>
 
                       <td className="py-2.5 px-3 text-center">
                         <span
-                          className={`inline-flex items-center justify-center min-w-[36px] px-2.5 py-1 rounded-xl font-mono text-xs font-black border border-[#2C221E] ${
-                            r.nbVisites > 0 ? 'bg-[#EFE1D2] text-[#231B16]' : 'bg-[#EBE2D9] text-[#6E5A4F]'
+                          className={`inline-flex items-center justify-center min-w-[34px] px-2 py-0.5 rounded-lg font-mono text-xs font-semibold ${
+                            r.nbVisites > 0 ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'
                           }`}
                         >
                           {r.nbVisites}
                         </span>
                       </td>
 
-                      <td className="py-2.5 px-3 min-w-[165px]">
+                      <td className="py-2.5 px-3 min-w-[160px]">
                         {r.nbVisites === 0 ? (
-                          <span className="text-[11px] text-[#6E5A4F] italic">Aucune visite</span>
+                          <span className="text-[11px] text-slate-400">—</span>
                         ) : (
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] font-bold">
-                              <span className="text-[#1C4026]">✅ {r.nbSurSite}</span>
-                              <span className="text-[#6B1F1B]">❌ {r.nbHorsZone}</span>
-                              <span className="font-mono text-[#231B16]">{r.tauxConformite}%</span>
+                            <div className="flex items-center justify-between text-[11px] font-semibold">
+                              <span className="text-emerald-600">{r.nbSurSite} ok</span>
+                              <span className="text-rose-600">{r.nbHorsZone} hz</span>
+                              <span className="text-slate-900">{r.tauxConformite}%</span>
                             </div>
-                            <div className="w-full h-2 rounded-full bg-[#EBE2D9] border border-[#2C221E] overflow-hidden flex">
-                              <div style={{ width: `${r.tauxConformite || 0}%` }} className="bg-[#4B7A5A] h-full" />
-                              <div style={{ width: `${pct(r.nbHorsZone, r.nbVisites)}%` }} className="bg-[#B85046] h-full" />
+                            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
+                              <div style={{ width: `${r.tauxConformite || 0}%` }} className="bg-emerald-500 h-full" />
+                              <div style={{ width: `${pct(r.nbHorsZone, r.nbVisites)}%` }} className="bg-rose-500 h-full" />
                             </div>
                           </div>
                         )}
                       </td>
 
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold border ${conformiteBadge(r.statutConformite)}`}>
+                        <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${conformiteBadge(r.statutConformite)}`}>
                           {r.statutConformite}
                         </span>
                       </td>
 
                       <td className="py-2.5 px-3 max-w-[230px]">
                         {r.nbVisites === 0 ? (
-                          <span className="text-[11px] text-[#6E5A4F]">—</span>
+                          <span className="text-[11px] text-slate-400">—</span>
                         ) : (
                           <div>
-                            <div className="font-bold text-[#231B16] flex items-center gap-1">
-                              <Calendar className="w-3 h-3 text-[#6E5A4F]" />
+                            <div className="font-semibold text-slate-800 flex items-center gap-1">
+                              <Calendar className="w-3 h-3 text-slate-400" />
                               <span>{frDate(r.derniereVisite)}</span>
                             </div>
-                            <div className="text-[11px] text-[#5E4D44] truncate" title={r.visiteursSummary.map((v) => `${v.nom} (${v.total})`).join(', ')}>
+                            <div className="text-[11px] text-slate-500 truncate" title={r.visiteursSummary.map((v) => `${v.nom} (${v.total})`).join(', ')}>
                               {r.visiteursSummary.map((v) => `${v.nom} (${v.total})`).join(', ')}
                             </div>
                           </div>
@@ -1337,8 +1333,8 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                       </td>
 
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        <div className="font-mono font-bold text-[#231B16]">{fmt(r.ca26)} TND</div>
-                        <div className="text-[10px] text-[#6E5A4F]">{r.nbrFrz} frigo{r.nbrFrz > 1 ? 's' : ''}</div>
+                        <div className="font-semibold text-slate-900">{fmt(r.ca26)} TND</div>
+                        <div className="text-[10px] text-slate-400">{r.nbrFrz} frigo{r.nbrFrz > 1 ? 's' : ''}</div>
                       </td>
 
                       <td className="py-2.5 px-3 text-center">
@@ -1348,7 +1344,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                             e.stopPropagation();
                             setSelectedClient(r);
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EFE1D2] hover:bg-[#2C221E] hover:text-[#FDFBF8] border border-[#2C221E] transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-900 hover:text-white text-slate-700 transition cursor-pointer"
                         >
                           <Eye className="w-3 h-3" />
                           <span>Voir</span>
@@ -1365,7 +1361,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         {/* Pagination */}
         {totalPages > 1 && (
           <div className="mt-4 flex items-center justify-between flex-wrap gap-2 text-xs">
-            <span className="font-bold text-[#5E4D44]">
+            <span className="font-medium text-slate-500 tabular-nums">
               Affichage {fmt(startIdx + 1)}–{fmt(Math.min(startIdx + pageSize, sortedRows.length))} sur {fmt(sortedRows.length)} clients
             </span>
             <div className="flex items-center gap-1">
@@ -1373,7 +1369,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 type="button"
                 disabled={safePage === 1}
                 onClick={() => setCurrentPage(1)}
-                className="p-1.5 rounded-lg bg-[#EFE1D2] border border-[#2C221E] disabled:opacity-40 cursor-pointer"
+                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronsLeft className="w-4 h-4" />
               </button>
@@ -1381,18 +1377,18 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 type="button"
                 disabled={safePage === 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 rounded-lg bg-[#EFE1D2] border border-[#2C221E] disabled:opacity-40 cursor-pointer"
+                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="px-3 py-1 rounded-lg bg-[#2C221E] text-[#FDFBF8] font-bold">
+              <span className="px-3 py-1 rounded-lg bg-[#0B0F17] text-white font-semibold tabular-nums">
                 Page {safePage} / {totalPages}
               </span>
               <button
                 type="button"
                 disabled={safePage === totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="p-1.5 rounded-lg bg-[#EFE1D2] border border-[#2C221E] disabled:opacity-40 cursor-pointer"
+                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1400,7 +1396,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                 type="button"
                 disabled={safePage === totalPages}
                 onClick={() => setCurrentPage(totalPages)}
-                className="p-1.5 rounded-lg bg-[#EFE1D2] border border-[#2C221E] disabled:opacity-40 cursor-pointer"
+                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronsRight className="w-4 h-4" />
               </button>
@@ -1409,103 +1405,103 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         )}
       </div>
 
-      {/* Modal Détail Client & Historique Visites */}
+      {/* Modal Détail Client */}
       {selectedClient && (
         <div
-          className="fixed inset-0 z-50 bg-[#1B1410]/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
           onClick={() => setSelectedClient(null)}
         >
           <div
-            className="bg-[#FAF4ED] border-2 border-[#2C221E] rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl"
+            className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-[#2C221E] text-[#FDFBF8] flex items-start justify-between gap-3">
+            <div className="px-5 py-4 bg-[#0B0F17] text-white flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#EFE1D2] text-[#231B16]">
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800 text-slate-200">
                     Code #{selectedClient.code}
                   </span>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#4B7A5A] text-white">
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                     {selectedClient.statutClient}
                   </span>
-                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border border-[#FDFBF8]/40 ${conformiteBadge(selectedClient.statutConformite)}`}>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${conformiteBadge(selectedClient.statutConformite)}`}>
                     {selectedClient.statutConformite}
                   </span>
                 </div>
-                <h3 className="text-base sm:text-lg font-extrabold mt-1.5">{selectedClient.nom}</h3>
-                <p className="text-xs text-[#E5D3BF] mt-0.5">
+                <h3 className="text-base sm:text-lg font-bold mt-1.5">{selectedClient.nom}</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
                   Zone : {selectedClient.chef} · Délégation : {selectedClient.cdr} · Représentant : {selectedClient.repr}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedClient(null)}
-                className="p-1.5 rounded-xl bg-[#FDFBF8]/15 hover:bg-[#FDFBF8]/25 text-white cursor-pointer"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+            <div className="p-5 overflow-y-auto space-y-4 text-xs bg-slate-50/40">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-2xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-3">
-                  <div className="text-[10px] font-bold text-[#6E5A4F] uppercase">Total Visites</div>
-                  <div className="text-xl font-black text-[#231B16] mt-0.5">{selectedClient.nbVisites}</div>
-                  <div className="text-[11px] text-[#5E4D44]">
-                    {selectedClient.nbSurSite} ✅ / {selectedClient.nbHorsZone} ❌
+                <div className="rounded-xl bg-white border border-slate-200 p-3">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">Total Visites</div>
+                  <div className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">{selectedClient.nbVisites}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {selectedClient.nbSurSite} sur site · {selectedClient.nbHorsZone} hors zone
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-3">
-                  <div className="text-[10px] font-bold text-[#6E5A4F] uppercase">Conformité GPS</div>
-                  <div className="text-xl font-black text-[#231B16] mt-0.5">
+                <div className="rounded-xl bg-white border border-slate-200 p-3">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">Conformité GPS</div>
+                  <div className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">
                     {selectedClient.tauxConformite != null ? `${selectedClient.tauxConformite}%` : '—'}
                   </div>
-                  <div className="text-[11px] text-[#5E4D44]">
+                  <div className="text-[11px] text-slate-500">
                     {selectedClient.nbSansGps} sans coord. (0,0)
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-3">
-                  <div className="text-[10px] font-bold text-[#6E5A4F] uppercase">CA 2026 / 2025</div>
-                  <div className="text-base font-black text-[#231B16] mt-0.5">{fmt(selectedClient.ca26)} TND</div>
-                  <div className="text-[11px] text-[#5E4D44]">2025 : {fmt(selectedClient.ca25)} TND</div>
+                <div className="rounded-xl bg-white border border-slate-200 p-3">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">CA 2026 / 2025</div>
+                  <div className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">{fmt(selectedClient.ca26)} TND</div>
+                  <div className="text-[11px] text-slate-500 tabular-nums">2025 : {fmt(selectedClient.ca25)} TND</div>
                 </div>
-                <div className="rounded-2xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] p-3">
-                  <div className="text-[10px] font-bold text-[#6E5A4F] uppercase">GPS Client Officiel</div>
+                <div className="rounded-xl bg-white border border-slate-200 p-3">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">GPS Client Officiel</div>
                   {selectedClient.clientLat && selectedClient.clientLng ? (
                     <a
                       href={`https://www.google.com/maps?q=${selectedClient.clientLat},${selectedClient.clientLng}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 mt-1 font-bold text-[#1C4026] underline"
+                      className="inline-flex items-center gap-1 mt-1 font-semibold text-emerald-600 hover:underline"
                     >
                       <MapPin className="w-3.5 h-3.5" />
                       <span>Voir sur Maps</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   ) : (
-                    <div className="text-[11px] text-[#6B1F1B] font-bold mt-1">GPS Base manquant</div>
+                    <div className="text-[11px] text-rose-600 font-semibold mt-1">GPS Base manquant</div>
                   )}
-                  <div className="text-[10px] text-[#6E5A4F] mt-0.5">
+                  <div className="text-[10px] text-slate-400 mt-0.5">
                     Routing: {selectedClient.routing} · {selectedClient.nbrFrz} frigo(s)
                   </div>
                 </div>
               </div>
 
               {selectedClient.visiteursSummary.length > 0 && (
-                <div className="rounded-2xl bg-[#EFE1D2] border-[1.5px] border-[#2C221E] p-3">
-                  <div className="font-extrabold text-[#231B16] mb-2">Répartition par Visiteur</div>
+                <div className="rounded-xl bg-white border border-slate-200 p-3">
+                  <div className="font-bold text-slate-900 mb-2">Répartition par Visiteur</div>
                   <div className="flex flex-wrap gap-2">
                     {selectedClient.visiteursSummary.map((vs) => (
                       <div
                         key={vs.email}
-                        className="px-3 py-1.5 rounded-xl bg-[#FDFBF8] border border-[#2C221E] flex items-center gap-2"
+                        className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center gap-2 tabular-nums"
                       >
-                        <span className="font-bold text-[#231B16]">{vs.nom}</span>
-                        <span className="font-mono font-black px-1.5 rounded bg-[#EFE1D2] border border-[#2C221E]">
+                        <span className="font-semibold text-slate-800">{vs.nom}</span>
+                        <span className="font-mono font-bold px-1.5 rounded bg-slate-900 text-white">
                           {vs.total}
                         </span>
-                        <span className="text-[#1C4026] font-bold">✅ {vs.surSite}</span>
-                        <span className="text-[#6B1F1B] font-bold">❌ {vs.horsZone}</span>
+                        <span className="text-emerald-600 font-semibold">{vs.surSite} ok</span>
+                        <span className="text-rose-600 font-semibold">{vs.horsZone} hz</span>
                       </div>
                     ))}
                   </div>
@@ -1513,51 +1509,51 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
               )}
 
               <div>
-                <h4 className="font-extrabold text-[#231B16] text-sm mb-2">
+                <h4 className="font-bold text-slate-900 text-sm mb-2">
                   Historique détaillé des visites ({selectedClient.visites.length})
                 </h4>
                 {selectedClient.visites.length === 0 ? (
-                  <div className="p-6 text-center rounded-2xl bg-[#FDFBF8] border-[1.5px] border-[#2C221E] text-[#6E5A4F] font-semibold">
+                  <div className="p-6 text-center rounded-xl bg-white border border-slate-200 text-slate-500 font-medium">
                     Ce client n&apos;a aucune visite enregistrée sur la période sélectionnée.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-2xl border-[1.5px] border-[#2C221E]">
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full text-xs text-left border-collapse">
-                      <thead className="bg-[#2C221E] text-[#FDFBF8]">
+                      <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 text-[11px] uppercase tracking-wider">
                         <tr>
-                          <th className="py-2.5 px-3 font-bold">Date</th>
-                          <th className="py-2.5 px-3 font-bold">ID Visite</th>
-                          <th className="py-2.5 px-3 font-bold">Visiteur</th>
-                          <th className="py-2.5 px-3 font-bold">Statut GPS</th>
-                          <th className="py-2.5 px-3 font-bold">Position Pointage</th>
-                          <th className="py-2.5 px-3 text-right font-bold">Écart vs Client</th>
+                          <th className="py-2.5 px-3 font-semibold">Date</th>
+                          <th className="py-2.5 px-3 font-semibold">ID Visite</th>
+                          <th className="py-2.5 px-3 font-semibold">Visiteur</th>
+                          <th className="py-2.5 px-3 font-semibold">Statut GPS</th>
+                          <th className="py-2.5 px-3 font-semibold">Position Pointage</th>
+                          <th className="py-2.5 px-3 text-right font-semibold">Écart vs Client</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#2C221E]/15 bg-[#FDFBF8]">
+                      <tbody className="divide-y divide-slate-100 bg-white tabular-nums">
                         {selectedClient.visites.map((v) => {
                           const dist =
                             v.hasCoords && v.lat != null && v.lng != null && selectedClient.clientLat && selectedClient.clientLng
                               ? haversineMeters(selectedClient.clientLat, selectedClient.clientLng, v.lat, v.lng)
                               : null;
                           return (
-                            <tr key={v.id} className="hover:bg-[#F3E7DC]">
-                              <td className="py-2 px-3 font-bold text-[#231B16] whitespace-nowrap">{frDate(v.date)}</td>
-                              <td className="py-2 px-3 font-mono text-[11px] text-[#5E4D44]">{v.id}</td>
+                            <tr key={v.id} className="hover:bg-slate-50/70">
+                              <td className="py-2 px-3 font-semibold text-slate-900 whitespace-nowrap">{frDate(v.date)}</td>
+                              <td className="py-2 px-3 font-mono text-[11px] text-slate-500">{v.id}</td>
                               <td className="py-2 px-3">
-                                <div className="font-bold text-[#231B16]">{resolveVisitorDisplayName(v.visiteurEmail, v.visiteurNom)}</div>
-                                <div className="text-[10px] text-[#6E5A4F]">{v.visiteurEmail || '—'}</div>
+                                <div className="font-semibold text-slate-900">{resolveVisitorDisplayName(v.visiteurEmail, v.visiteurNom)}</div>
+                                <div className="text-[10px] text-slate-400">{v.visiteurEmail || '—'}</div>
                               </td>
                               <td className="py-2 px-3 whitespace-nowrap">
                                 <span
-                                  className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border border-[#2C221E] ${
+                                  className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                                     v.statutGps === 'Sur site'
-                                      ? 'bg-[#DCE8DC] text-[#1C4026]'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                       : v.statutGps === 'Hors zone'
-                                      ? 'bg-[#F2D5CF] text-[#6B1F1B]'
-                                      : 'bg-[#EBE2D9] text-[#4C3F37]'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
                                   }`}
                                 >
-                                  {v.statutGps === 'Sur site' ? '✅ Sur site' : v.statutGps === 'Hors zone' ? '❌ Hors zone' : 'Non spécifié'}
+                                  {v.statutGps === 'Sur site' ? 'Sur site' : v.statutGps === 'Hors zone' ? 'Hors zone' : 'Non spécifié'}
                                 </span>
                               </td>
                               <td className="py-2 px-3 font-mono text-[11px]">
@@ -1566,16 +1562,16 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                                     href={`https://www.google.com/maps?q=${v.lat},${v.lng}`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-[#1C4026] font-bold underline"
+                                    className="inline-flex items-center gap-1 text-emerald-600 font-semibold hover:underline"
                                   >
                                     <span>{v.positionRaw}</span>
                                     <ExternalLink className="w-3 h-3" />
                                   </a>
                                 ) : (
-                                  <span className="text-[#6B1F1B]">{v.positionRaw || '—'}</span>
+                                  <span className="text-rose-600">{v.positionRaw || '—'}</span>
                                 )}
                               </td>
-                              <td className="py-2 px-3 text-right font-mono font-bold text-[#231B16] whitespace-nowrap">
+                              <td className="py-2 px-3 text-right font-semibold text-slate-900 whitespace-nowrap">
                                 {formatDistance(dist)}
                               </td>
                             </tr>

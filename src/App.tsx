@@ -1025,10 +1025,10 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased p-2.5 sm:p-5 pb-24 md:pb-8 ${
+      className={`min-h-screen antialiased p-2.5 sm:p-5 pb-24 md:pb-8 ${
         isVisitesView
-          ? 'bg-gradient-to-br from-[#F4EAE0] via-[#EDE0D3] to-[#E5D3C2] text-[#231B16]'
-          : 'bg-gradient-to-br from-slate-100 via-blue-50/70 to-indigo-50/50 text-[#14213D]'
+          ? "bg-[#F8FAFC] text-slate-900 font-['Inter',sans-serif]"
+          : 'bg-gradient-to-br from-slate-100 via-blue-50/70 to-indigo-50/50 text-[#14213D] font-sans'
       }`}
     >
       {/* Notification de mise à jour */}

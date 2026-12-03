@@ -200,12 +200,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setVSearch,
   onResetVisites
 }) => {
-  const isNude = activeTab === 'pVisites';
+  const isVisitesMode = activeTab === 'pVisites';
   return (
     <aside
       className={
-        isNude
-          ? 'bg-[#FDF9F5] rounded-2xl p-4 border-2 border-[#2B211B] shadow-[4px_4px_0px_#2B211B] flex flex-col gap-4 text-[#231B16]'
+        isVisitesMode
+          ? "bg-[#0B0F17] rounded-2xl p-4 border border-slate-800/90 shadow-lg flex flex-col gap-4 text-slate-200 font-['Inter',sans-serif]"
           : 'bg-white rounded-2xl p-4 shadow-sm border border-slate-100 flex flex-col gap-4'
       }
     >
@@ -436,43 +436,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       )}
 
-      {/* Visites Confidentielles Filters — Nude & Contour Foncé */}
+      {/* Visites Confidentielles Filters — Obsidian Dark Sidebar */}
       {activeTab === 'pVisites' && setVChefs && setVCdrs && setVReps && setVStatutsClient && setVClasses && setVConformites && setVVisiteurs && setVSearch && setVDateFrom && setVDateTo && onResetVisites && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between border-b-2 border-[#2B211B] pb-2">
-            <h2 className="text-sm font-extrabold text-[#231B16]">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <h2 className="text-sm font-semibold text-white tracking-tight">
               Filtres Conformité
             </h2>
-            <span className="text-[10px] font-extrabold text-[#FDF9F5] bg-[#2B211B] px-2 py-0.5 rounded-full">
+            <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
               Confidentiel
             </span>
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-bold text-[#231B16]">Recherche libre</label>
+            <label className="text-xs font-medium text-slate-300">Recherche libre</label>
             <input
               type="text"
               placeholder="Code, client, visiteur…"
               value={vSearch}
               onChange={(e) => setVSearch(e.target.value)}
-              className="w-full text-xs text-[#231B16] bg-[#F6EFE8] border-[1.5px] border-[#2B211B] rounded-lg p-2 focus:outline-none focus:bg-white"
+              className="w-full text-xs text-slate-100 placeholder-slate-500 bg-[#141A24] border border-slate-800 rounded-lg p-2 focus:outline-none focus:border-emerald-500"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-bold text-[#231B16]">Période visites (du / au)</label>
+            <label className="text-xs font-medium text-slate-300">Période visites (du / au)</label>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
                 value={vDateFrom}
                 onChange={(e) => setVDateFrom(e.target.value)}
-                className="w-full text-xs text-[#231B16] bg-[#F6EFE8] border-[1.5px] border-[#2B211B] rounded-lg p-2 focus:outline-none focus:bg-white"
+                className="w-full text-xs text-slate-100 bg-[#141A24] border border-slate-800 rounded-lg p-2 focus:outline-none focus:border-emerald-500 [color-scheme:dark]"
               />
               <input
                 type="date"
                 value={vDateTo}
                 onChange={(e) => setVDateTo(e.target.value)}
-                className="w-full text-xs text-[#231B16] bg-[#F6EFE8] border-[1.5px] border-[#2B211B] rounded-lg p-2 focus:outline-none focus:bg-white"
+                className="w-full text-xs text-slate-100 bg-[#141A24] border border-slate-800 rounded-lg p-2 focus:outline-none focus:border-emerald-500 [color-scheme:dark]"
               />
             </div>
           </div>
@@ -547,7 +547,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <button
             onClick={onResetVisites}
-            className="w-full mt-2 py-2 text-xs font-extrabold text-[#FDF9F5] bg-[#2B211B] hover:bg-[#3F3129] rounded-xl border-[1.5px] border-[#2B211B] transition cursor-pointer"
+            className="w-full mt-2 py-2 text-xs font-semibold text-slate-200 bg-[#141A24] hover:bg-slate-800 rounded-xl border border-slate-700 transition cursor-pointer"
           >
             Réinitialiser les filtres
           </button>

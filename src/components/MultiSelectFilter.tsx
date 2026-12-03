@@ -92,12 +92,12 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
   return (
     <div className="flex flex-col text-xs font-medium text-slate-500 gap-1 relative" ref={containerRef}>
       <div className="flex items-center justify-between">
-        <span className={nudeTheme ? 'font-bold text-[#231B16]' : 'font-semibold text-slate-700'}>{label}</span>
+        <span className={nudeTheme ? 'font-medium text-slate-300' : 'font-semibold text-slate-700'}>{label}</span>
         {selectedValues.length > 0 && (
           <button
             type="button"
             onClick={handleClearAll}
-            className={nudeTheme ? 'text-[10px] text-[#6B1D1A] hover:underline font-bold cursor-pointer' : 'text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
+            className={nudeTheme ? 'text-[10px] text-emerald-400 hover:underline font-semibold cursor-pointer' : 'text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
           >
             Effacer
           </button>
@@ -111,33 +111,33 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
         onClick={() => setIsOpen(!isOpen)}
         className={`w-full flex items-center justify-between text-left text-xs font-normal rounded-lg p-2 transition cursor-pointer ${
           nudeTheme
-            ? `bg-[#F6EFE8] border-[1.5px] border-[#2B211B] ${isOpen ? 'bg-white' : 'hover:bg-[#EFE2D3]'}`
+            ? `bg-[#141A24] border ${isOpen ? 'border-emerald-500 ring-1 ring-emerald-500/30' : 'border-slate-800 hover:border-slate-700'}`
             : `bg-slate-50 border ${isOpen ? 'border-blue-500 bg-white ring-2 ring-blue-100' : 'border-slate-200 hover:bg-slate-100/70'}`
         } ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-1">
           {selectedValues.length > 0 ? (
             <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-              nudeTheme ? 'bg-[#2B211B] text-[#FDF9F5]' : 'bg-blue-600 text-white'
+              nudeTheme ? 'bg-emerald-500 text-slate-950' : 'bg-blue-600 text-white'
             }`}>
               {selectedValues.length}
             </span>
           ) : null}
           <span className={`truncate text-xs ${
             selectedValues.length > 0
-              ? (nudeTheme ? 'font-bold text-[#231B16]' : 'font-semibold text-slate-900')
-              : (nudeTheme ? 'text-[#6E5A4F]' : 'text-slate-500')
+              ? (nudeTheme ? 'font-semibold text-white' : 'font-semibold text-slate-900')
+              : (nudeTheme ? 'text-slate-400' : 'text-slate-500')
           }`}>
             {summaryText}
           </span>
         </div>
-        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${nudeTheme ? 'text-[#2B211B]' : 'text-slate-400'} ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${nudeTheme ? 'text-slate-400' : 'text-slate-400'} ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {/* Menu popover */}
       {isOpen && (
         <div className={`absolute top-[calc(100%+4px)] left-0 w-full min-w-[220px] rounded-xl shadow-xl z-50 p-2 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150 ${
-          nudeTheme ? 'bg-[#FDF9F5] border-2 border-[#2B211B]' : 'bg-white border border-slate-200'
+          nudeTheme ? 'bg-[#11161F] border border-slate-700 text-slate-200' : 'bg-white border border-slate-200'
         }`}>
           {/* Barre de recherche si plus de 5 options */}
           {normalizedOptions.length > 5 && (
@@ -148,7 +148,11 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
                 placeholder="Filtrer..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-blue-500"
+                className={`w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg focus:outline-none ${
+                  nudeTheme
+                    ? 'bg-[#18202C] border border-slate-700 text-slate-100 placeholder-slate-400 focus:border-emerald-500'
+                    : 'bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500'
+                }`}
                 autoFocus
               />
               {search && (
@@ -164,18 +168,18 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
           )}
 
           {/* Raccourcis Tout cocher / Tout effacer */}
-          <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100 text-[11px]">
+          <div className={`flex items-center justify-between px-1 pb-1 border-b text-[11px] ${nudeTheme ? 'border-slate-800' : 'border-slate-100'}`}>
             <button
               type="button"
               onClick={handleSelectAll}
-              className="text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+              className={nudeTheme ? 'text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer' : 'text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
             >
               Tout cocher
             </button>
             <button
               type="button"
               onClick={handleClearAll}
-              className="text-slate-500 hover:text-slate-700 cursor-pointer"
+              className="text-slate-400 hover:text-slate-200 cursor-pointer"
             >
               Tout désélectionner
             </button>
@@ -195,17 +199,17 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
                     key={opt.value}
                     onClick={() => toggleOption(opt.value)}
                     className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition select-none ${
-                      isChecked
-                        ? 'bg-blue-50 text-blue-900 font-semibold'
-                        : 'text-slate-700 hover:bg-slate-100'
+                      nudeTheme
+                        ? (isChecked ? 'bg-emerald-500/15 text-emerald-300 font-semibold' : 'text-slate-300 hover:bg-slate-800')
+                        : (isChecked ? 'bg-blue-50 text-blue-900 font-semibold' : 'text-slate-700 hover:bg-slate-100')
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
                       <div
                         className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition ${
-                          isChecked
-                            ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'border-slate-300 bg-white'
+                          nudeTheme
+                            ? (isChecked ? 'bg-emerald-500 border-emerald-500 text-slate-950' : 'border-slate-600 bg-[#18202C]')
+                            : (isChecked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white')
                         }`}
                       >
                         {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}

@@ -70,7 +70,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <header
         className={
           activeTab === 'pVisites'
-            ? 'bg-[#FDF9F5] rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 border-2 border-[#2B211B] shadow-[4px_4px_0px_#2B211B] mb-3 sm:mb-4'
+            ? "bg-white rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 border border-slate-200 shadow-xs mb-3 sm:mb-4 font-['Inter',sans-serif]"
             : 'bg-white/95 backdrop-blur-md rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm border border-blue-100/80 mb-3 sm:mb-4'
         }
       >
@@ -131,10 +131,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             {canAccessVisites && (
               <button
                 onClick={() => setActiveTab('pVisites')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border-[1.5px] ${
+                className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 border ${
                   activeTab === 'pVisites'
-                    ? 'bg-[#2B211B] text-[#F6EFE8] border-[#2B211B] shadow-[2px_2px_0px_#8D7362] scale-[1.02]'
-                    : 'bg-[#F6EFE8] text-[#231B16] border-[#2B211B] hover:bg-[#EFE2D3]'
+                    ? 'bg-[#0B0F17] text-emerald-400 border-[#0B0F17] shadow-sm'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200'
                 }`}
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -329,10 +329,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           {canAccessVisites && (
             <button
               onClick={() => setActiveTab('pVisites')}
-              className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition text-center cursor-pointer border ${
+              className={`flex-1 py-1.5 rounded-xl text-xs font-semibold transition text-center cursor-pointer border ${
                 activeTab === 'pVisites'
-                  ? 'bg-[#2B211B] text-[#F6EFE8] border-[#2B211B]'
-                  : 'bg-[#F6EFE8] text-[#231B16] border-[#2B211B]'
+                  ? 'bg-[#0B0F17] text-emerald-400 border-[#0B0F17]'
+                  : 'bg-white text-slate-700 border-slate-200'
               }`}
             >
               🔒 Visites
