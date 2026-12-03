@@ -3,7 +3,6 @@ import { Chart as ChartJS, registerables } from 'chart.js';
 import L from 'leaflet';
 import {
   Lock,
-  ShieldCheck,
   MapPin,
   Eye,
   Calendar,
@@ -638,9 +637,9 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
 
     if (!mapInstance.current) {
       const map = L.map(mapContainerRef.current, { preferCanvas: true }).setView([35.8, 10.1], 7);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-        attribution: '© OpenStreetMap · © CARTO',
-        maxZoom: 18
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap',
+        maxZoom: 19
       }).addTo(map);
       layerGroup.current = L.layerGroup().addTo(map);
       mapInstance.current = map;
@@ -761,8 +760,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
         }
       }
 
-      if (boundsPoints.length > 0) {
-        mapInstance.current.fitBounds(boundsPoints, { padding: [35, 35], maxZoom: 13 });
+      const tunisiaPoints = boundsPoints.filter(([la, lo]) => la >= 29 && la <= 38.5 && lo >= 6.5 && lo <= 13);
+      const fitPts = tunisiaPoints.length > 0 ? tunisiaPoints : boundsPoints;
+      if (fitPts.length > 0) {
+        mapInstance.current.fitBounds(fitPts, { padding: [35, 35], maxZoom: 13 });
       }
       setTimeout(() => mapInstance.current?.invalidateSize(), 200);
     }
@@ -790,10 +791,6 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#2C221E] text-[#FAF3EC] tracking-wide">
               <Lock className="w-3 h-3 text-[#E7C6B1]" />
               CONFIDENTIEL DIRECTION
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[#F3E7DC] text-[#2C221E] border border-[#2C221E]/60">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#4B7A5A]" />
-              Sofiene Gafsi · Oubaiedallah · Yosra Dallegi
             </span>
           </div>
           <h2 className="text-lg sm:text-xl font-extrabold text-[#231B16] tracking-tight">
