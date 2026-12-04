@@ -24,10 +24,11 @@ import {
   ChevronsRight,
   LayoutGrid,
   Table,
-  BarChart3,
   CheckCircle2,
   Clock,
-  TrendingUp
+  TrendingUp,
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 import { findCdzBudget } from '../data/cdzData';
 import { escapeHtml, fmt, pct, frDate } from '../utils/helpers';
@@ -46,6 +47,9 @@ ChartJS.register(
 interface OverviewTabProps {
   tasks: TaskItem[];
   allTasksCount: number;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onConsultTask: (task: TaskItem) => void;
 }
 
@@ -60,6 +64,9 @@ const MAX_OVERVIEW_MARKERS = 1000;
 export const OverviewTab: React.FC<OverviewTabProps> = ({
   tasks,
   allTasksCount,
+  isLoading = false,
+  error = null,
+  onRetry,
   onConsultTask
 }) => {
   const [tableViewMode, setTableViewMode] = useState<'cards' | 'table'>('cards');
@@ -381,22 +388,41 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Drive Sync Banner */}
-      {allTasksCount <= 12 && (
-        <div className="bg-[#0F172A] text-white rounded-2xl p-4 shadow-xs border border-slate-800 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center shrink-0">
-              <BarChart3 className="w-5 h-5" />
-            </div>
+      {/* État chargement initial / erreur synchronisation */}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 shadow-xs"
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             <div>
-              <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                <span>Vue d'ensemble connectée à Google Drive</span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Prêt</span>
-              </h4>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Cliquez sur <strong>« Actualiser »</strong> en haut pour synchroniser vos tâches depuis Google Drive.
-              </p>
+              <div className="font-bold">Impossible de charger les tâches</div>
+              <p className="text-rose-700 mt-0.5">{error}</p>
             </div>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={isLoading}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Réessayer</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {allTasksCount === 0 && isLoading && (
+        <div className="rounded-2xl bg-white border border-slate-200 p-6 flex flex-col items-center justify-center text-center gap-3 shadow-xs">
+          <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
+          <div>
+            <div className="text-sm font-bold text-slate-900">Synchronisation des tâches en cours...</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Chargement de vos données commerciales et clients Vilavi.
+            </p>
           </div>
         </div>
       )}

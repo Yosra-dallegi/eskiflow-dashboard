@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1126,7 +1127,7 @@ async function fetchDriveCandidate(url: string, label: string): Promise<Buffer |
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(25000)
+      signal: AbortSignal.timeout(12000)
     });
     if (!res.ok) {
       console.warn(`[DriveFetch] ${label} HTTP ${res.status}`);
@@ -1418,36 +1419,62 @@ async function logSyncEvent(
 }
 
 // =========================================================================
-// KEYED MEMORY CACHES & IN-FLIGHT COALESCING
+// KEYED MEMORY CACHES, GZIP PAYLOADS & IN-FLIGHT COALESCING
 // =========================================================================
-const CLIENTS_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
-const SYNC_CACHE_TTL = 2 * 60 * 1000; // 2 minutes
+const CLIENTS_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
+const SYNC_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
+function sendJsonCompressed(req: Request, res: Response, payload: unknown): void {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
+  const json = JSON.stringify(payload);
+  if (!acceptEncoding.includes('gzip') || json.length <= 4096) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.send(json);
+    return;
+  }
+  zlib.gzip(json, (err, compressed) => {
+    if (res.headersSent) return;
+    if (err) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.send(json);
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(compressed);
+  });
+}
 
 interface ClientsIndexResult {
   clientsIndex: Record<string, any>;
   clientErrorMsg: string | null;
   durationMs: number;
   sourceUsed: string;
+  isLive?: boolean;
 }
 
-const clientsIndexCache = new Map<string, { data: Record<string, any>; loadedAt: number; sourceUsed: string }>();
+const clientsIndexCache = new Map<string, { data: Record<string, any>; loadedAt: number; sourceUsed: string; isDiskWarm?: boolean }>();
 const clientsInFlight = new Map<string, Promise<ClientsIndexResult>>();
 
-const syncResponseCache = new Map<string, { payload: any; loadedAt: number }>();
+const syncResponseCache = new Map<string, { payload: any; loadedAt: number; isDiskWarm?: boolean }>();
 const syncInFlight = new Map<string, Promise<any>>();
 
-async function loadClientsIndex(clientsFileId: string, forceRefresh = false): Promise<ClientsIndexResult> {
+async function loadClientsIndex(clientsFileId: string, forceRefresh = false, diskOnly = false): Promise<ClientsIndexResult> {
   const cached = clientsIndexCache.get(clientsFileId);
-  if (!forceRefresh && cached && Date.now() - cached.loadedAt < CLIENTS_CACHE_TTL) {
-    return {
-      clientsIndex: cached.data,
-      clientErrorMsg: null,
-      durationMs: 0,
-      sourceUsed: `Google Sheet (${clientsFileId} - mémoire)`
-    };
+  if (!forceRefresh && cached) {
+    if (diskOnly || (!cached.isDiskWarm && Date.now() - cached.loadedAt < CLIENTS_CACHE_TTL)) {
+      return {
+        clientsIndex: cached.data,
+        clientErrorMsg: null,
+        durationMs: 0,
+        sourceUsed: cached.isDiskWarm ? `${cached.sourceUsed} (mémoire)` : `Google Sheet (${clientsFileId} - mémoire)`,
+        isLive: !cached.isDiskWarm
+      };
+    }
   }
 
-  const flightKey = `${clientsFileId}:${forceRefresh ? 'force' : 'normal'}`;
+  const flightKey = `${clientsFileId}:${forceRefresh ? 'force' : diskOnly ? 'disk' : 'normal'}`;
   const existingFlight = clientsInFlight.get(flightKey);
   if (existingFlight) {
     return existingFlight;
@@ -1461,18 +1488,20 @@ async function loadClientsIndex(clientsFileId: string, forceRefresh = false): Pr
     let isLive = false;
     let clientBuffer: Buffer | null = null;
 
-    try {
-      clientBuffer = await downloadDriveFileBuffer(clientsFileId);
-      if (clientBuffer && clientBuffer.length > 5000) {
-        isLive = true;
-        sourceUsed = `Google Sheet live (${clientsFileId})`;
-        try {
-          writeFileAtomic(CLIENTS_CACHE_XLSX, clientBuffer);
-        } catch {}
+    if (!diskOnly) {
+      try {
+        clientBuffer = await downloadDriveFileBuffer(clientsFileId);
+        if (clientBuffer && clientBuffer.length > 5000) {
+          isLive = true;
+          sourceUsed = `Google Sheet live (${clientsFileId})`;
+          try {
+            writeFileAtomic(CLIENTS_CACHE_XLSX, clientBuffer);
+          } catch {}
+        }
+      } catch (err: unknown) {
+        clientErrorMsg = err instanceof Error ? err.message : String(err);
+        console.warn('Erreur téléchargement Drive base clients, repli cache local:', clientErrorMsg);
       }
-    } catch (err: unknown) {
-      clientErrorMsg = err instanceof Error ? err.message : String(err);
-      console.warn('Erreur téléchargement Drive base clients, repli cache local:', clientErrorMsg);
     }
 
     if (!clientBuffer && fs.existsSync(CLIENTS_CACHE_XLSX)) {
@@ -1549,12 +1578,12 @@ async function loadClientsIndex(clientsFileId: string, forceRefresh = false): Pr
             }
           });
 
-          // Never cache stale disk fallback as live
-          if (isLive && Object.keys(clientsIndex).length > 0) {
+          if (Object.keys(clientsIndex).length > 0) {
             clientsIndexCache.set(clientsFileId, {
               data: clientsIndex,
               loadedAt: Date.now(),
-              sourceUsed
+              sourceUsed,
+              isDiskWarm: !isLive
             });
           }
         }
@@ -1568,7 +1597,8 @@ async function loadClientsIndex(clientsFileId: string, forceRefresh = false): Pr
       clientsIndex,
       clientErrorMsg,
       durationMs: Date.now() - startClients,
-      sourceUsed
+      sourceUsed,
+      isLive
     };
   })().finally(() => {
     clientsInFlight.delete(flightKey);
@@ -1581,32 +1611,89 @@ async function loadClientsIndex(clientsFileId: string, forceRefresh = false): Pr
 async function withSyncCache<T extends { _isLive?: boolean }>(
   cacheKey: string,
   forceRefresh: boolean,
-  loader: () => Promise<T>
-): Promise<T> {
+  liveLoader: () => Promise<T>,
+  diskLoader?: () => Promise<T | null>
+): Promise<T & { backgroundRefreshing?: boolean }> {
+  const triggerLiveRefresh = () => {
+    const liveFlightKey = `${cacheKey}:live`;
+    if (syncInFlight.has(liveFlightKey)) return;
+    const p = liveLoader()
+      .then((result) => {
+        if (result) {
+          const cleanResult = { ...result };
+          const liveFlag = Boolean(cleanResult._isLive);
+          delete cleanResult._isLive;
+          if (liveFlag) {
+            syncResponseCache.set(cacheKey, { payload: cleanResult, loadedAt: Date.now(), isDiskWarm: false });
+          }
+          return cleanResult as T;
+        }
+        return result;
+      })
+      .catch((err) => {
+        console.warn(`[BackgroundSync] ${cacheKey}:`, err instanceof Error ? err.message : err);
+        return null as any;
+      })
+      .finally(() => {
+        syncInFlight.delete(liveFlightKey);
+      });
+    syncInFlight.set(liveFlightKey, p);
+  };
+
   if (!forceRefresh) {
     const cached = syncResponseCache.get(cacheKey);
-    if (cached && Date.now() - cached.loadedAt < SYNC_CACHE_TTL) {
-      return cached.payload as T;
+    if (cached) {
+      if (!cached.isDiskWarm && Date.now() - cached.loadedAt < SYNC_CACHE_TTL) {
+        return cached.payload as T;
+      }
+      if (cached.isDiskWarm) {
+        triggerLiveRefresh();
+        return { ...(cached.payload as T), backgroundRefreshing: true };
+      }
+    }
+
+    if (diskLoader) {
+      const diskFlightKey = `${cacheKey}:disk`;
+      let diskPromise = syncInFlight.get(diskFlightKey);
+      if (!diskPromise) {
+        diskPromise = diskLoader()
+          .then((res) => {
+            if (res) {
+              const clean = { ...res };
+              delete clean._isLive;
+              syncResponseCache.set(cacheKey, { payload: clean, loadedAt: Date.now(), isDiskWarm: true });
+              return clean;
+            }
+            return null;
+          })
+          .finally(() => {
+            syncInFlight.delete(diskFlightKey);
+          });
+        syncInFlight.set(diskFlightKey, diskPromise);
+      }
+      const diskPayload = await diskPromise;
+      if (diskPayload) {
+        triggerLiveRefresh();
+        return { ...diskPayload, backgroundRefreshing: true };
+      }
     }
   }
 
-  const flightKey = `${cacheKey}:${forceRefresh ? 'force' : 'normal'}`;
+  const flightKey = `${cacheKey}:live`;
   const inFlight = syncInFlight.get(flightKey);
   if (inFlight) {
     return inFlight as Promise<T>;
   }
 
-  const promise = loader()
+  const promise = liveLoader()
     .then((result) => {
-      if (result && result._isLive) {
-        const cleanResult = { ...result };
-        delete cleanResult._isLive;
-        syncResponseCache.set(cacheKey, { payload: cleanResult, loadedAt: Date.now() });
-        return cleanResult as T;
-      }
       if (result) {
         const cleanResult = { ...result };
+        const liveFlag = Boolean(cleanResult._isLive);
         delete cleanResult._isLive;
+        if (liveFlag) {
+          syncResponseCache.set(cacheKey, { payload: cleanResult, loadedAt: Date.now(), isDiskWarm: false });
+        }
         return cleanResult as T;
       }
       return result;
@@ -1900,6 +1987,529 @@ function mergeSyncTasksWithWebhook(syncedTasks: any[], existingTasks: any[], syn
 }
 
 // =========================================================================
+// PARALLEL DATA SYNC BUILDERS (LIVE + INSTANT DISK CACHE WARMUP)
+// =========================================================================
+async function loadVisitesPayload(clientsFileId: string, forceRefresh: boolean, diskOnly: boolean) {
+  const majStr = formatMajDate();
+
+  const fetchVisitesRaw = async (): Promise<{ rawVisiteData: any[][]; visiteSourceUsed: string; isLiveVisites: boolean }> => {
+    let rawVisiteData: any[][] = [];
+    let visiteSourceUsed = '';
+    let isLiveVisites = false;
+
+    if (!diskOnly) {
+      try {
+        const visiteBuffer = await downloadDriveFileBuffer(CONFIG_DRIVE.VISITES_FILE_ID, CONFIG_DRIVE.VISITES_GID);
+        const csvStr = visiteBuffer.toString('utf-8');
+        const isCsv = csvStr.includes('ID_Visite') || csvStr.includes('CODE_CLIENT') || csvStr.includes(',');
+        const visWb = isCsv
+          ? XLSX.read(csvStr, { type: 'string' })
+          : XLSX.read(visiteBuffer, { type: 'buffer' });
+        const visSheetName = visWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || visWb.SheetNames[0];
+        const visSheet = visWb.Sheets[visSheetName];
+        if (visSheet) {
+          rawVisiteData = XLSX.utils.sheet_to_json(visSheet, { header: 1 });
+          visiteSourceUsed = `Google Sheet (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
+          isLiveVisites = rawVisiteData.length >= 2;
+          try {
+            writeFileAtomic(VISITES_CACHE_CSV, isCsv ? visiteBuffer : XLSX.utils.sheet_to_csv(visSheet));
+          } catch {}
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('Erreur lecture Drive Visite Client, repli cache local:', msg);
+      }
+    }
+
+    if (rawVisiteData.length < 2 && fs.existsSync(VISITES_CACHE_CSV)) {
+      try {
+        const cachedCsv = fs.readFileSync(VISITES_CACHE_CSV, 'utf-8');
+        const cachedWb = XLSX.read(cachedCsv, { type: 'string' });
+        const cachedSheet = cachedWb.Sheets[cachedWb.SheetNames[0]];
+        if (cachedSheet) {
+          rawVisiteData = XLSX.utils.sheet_to_json(cachedSheet, { header: 1 });
+          visiteSourceUsed = 'Cache local Visites Clients';
+        }
+      } catch {}
+    }
+
+    if (rawVisiteData.length < 2 && fs.existsSync(VISITES_SAMPLE_XLSX)) {
+      try {
+        const sampleWb = XLSX.readFile(VISITES_SAMPLE_XLSX);
+        const sampleSheetName = sampleWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || sampleWb.SheetNames[0];
+        const sampleSheet = sampleWb.Sheets[sampleSheetName];
+        if (sampleSheet) {
+          rawVisiteData = XLSX.utils.sheet_to_json(sampleSheet, { header: 1 });
+          visiteSourceUsed = 'Cache serveur Visites Clients (repli)';
+        }
+      } catch {}
+    }
+
+    return { rawVisiteData, visiteSourceUsed, isLiveVisites };
+  };
+
+  const [clientsRes, visitesRawRes] = await Promise.all([
+    loadClientsIndex(clientsFileId, forceRefresh, diskOnly),
+    fetchVisitesRaw()
+  ]);
+
+  const { clientsIndex, sourceUsed: clientsSourceUsed } = clientsRes;
+  const { rawVisiteData, visiteSourceUsed, isLiveVisites } = visitesRawRes;
+
+  const seenCodes = new Set<string>();
+  const uniqueClients: any[] = [];
+  Object.values(clientsIndex).forEach((c: any) => {
+    if (c && c.code && !seenCodes.has(c.code)) {
+      seenCodes.add(c.code);
+      uniqueClients.push({
+        code: c.code,
+        nom: c.nom,
+        chef: c.chef,
+        superviseur: c.chef,
+        cdr: c.cdr,
+        repr: c.repr,
+        codeRep: c.codeRep || '',
+        activite: c.activite || '',
+        classe: c.classe || '',
+        statut: c.statut || '',
+        ca25: c.ca25 || 0,
+        ca26: c.ca26 || 0,
+        nbrFrz: c.nbrFrz || 0,
+        routing: c.routing || '',
+        dateDernFact: c.dateDernFact || '',
+        lat: c.lat || 0,
+        lng: c.lng || 0,
+        gsm: c.gsm || ''
+      });
+    }
+  });
+
+  const visites: any[] = [];
+  if (rawVisiteData.length >= 2) {
+    const vHeads = (rawVisiteData[0] || []).map(norm);
+    const kId = findCol(vHeads, 'id_visite', 'id');
+    const kDate = findCol(vHeads, 'date_visite', 'date');
+    const kPos = findCol(vHeads, 'position_pointage', 'position', 'pointage', 'gps');
+    const kCode = findCol(vHeads, 'code_client', 'client_code', 'code');
+    const kStatutGps = findCol(vHeads, 'statut_gps', 'statut');
+    const kVisiteur = findCol(vHeads, 'visiteur', 'email', 'utilisateur');
+
+    rawVisiteData.slice(1).forEach((r, idx) => {
+      if (!isNonEmptyRow(r)) return;
+      const o: Record<string, any> = {};
+      vHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
+      const rawCode = kCode ? o[kCode] : '';
+      const code = cleCode(rawCode);
+      if (!code && !(kId ? o[kId] : '')) return;
+
+      const unpadded = code.replace(/^0+/, '');
+      const cl = (code && clientsIndex[code]) || (unpadded && clientsIndex[unpadded]) || {};
+      const posRaw = String((kPos ? o[kPos] : '') || '').trim();
+      const statutGpsRaw = String((kStatutGps ? o[kStatutGps] : '') || '').trim();
+
+      let statutGps: 'Sur site' | 'Hors zone' | 'Non spécifié' = 'Non spécifié';
+      if (/sur\s*site/i.test(statutGpsRaw) || /sur\s*site/i.test(posRaw)) {
+        statutGps = 'Sur site';
+      } else if (/hors\s*zone/i.test(statutGpsRaw) || /hors\s*zone/i.test(posRaw)) {
+        statutGps = 'Hors zone';
+      }
+
+      let lat: number | undefined;
+      let lng: number | undefined;
+      let hasCoords = false;
+      const mCoords = posRaw.match(/(-?\d{1,3}[.,]\d+)\s*[,;\s]\s*(-?\d{1,3}[.,]\d+)/);
+      if (mCoords) {
+        const pLat = parseFloat(mCoords[1].replace(',', '.'));
+        const pLng = parseFloat(mCoords[2].replace(',', '.'));
+        if (
+          !isNaN(pLat) && !isNaN(pLng) &&
+          !(Math.abs(pLat) < 0.0001 && Math.abs(pLng) < 0.0001) &&
+          Math.abs(pLat) <= 90 && Math.abs(pLng) <= 180
+        ) {
+          lat = pLat;
+          lng = pLng;
+          hasCoords = true;
+        }
+      }
+
+      const visiteurEmail = String((kVisiteur ? o[kVisiteur] : '') || '').trim().toLowerCase();
+      const visiteurNom = visiteurEmail
+        ? visiteurEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
+        : 'Non renseigné';
+
+      visites.push({
+        id: String((kId ? o[kId] : '') || `VIS-${idx + 1}`),
+        date: isoDate(kDate ? o[kDate] : ''),
+        codeClient: code || String(rawCode || '').trim(),
+        clientNom: cl.nom || code || 'Client inconnu',
+        activite: cl.activite || '',
+        gsm: cl.gsm || '',
+        positionRaw: posRaw,
+        statutGps,
+        hasCoords,
+        lat,
+        lng,
+        visiteurEmail,
+        visiteurNom
+      });
+    });
+  }
+
+  return {
+    _isLive: isLiveVisites && Object.keys(clientsIndex).length > 0,
+    success: true,
+    type: 'visites',
+    source: `${clientsSourceUsed || 'Base Clients'} + ${visiteSourceUsed}`,
+    totalVisites: visites.length,
+    totalClients: uniqueClients.length,
+    maj: majStr,
+    visites,
+    clients: uniqueClients
+  };
+}
+
+async function loadOverviewPayload(tasksFileId: string, clientsFileId: string, forceRefresh: boolean, diskOnly: boolean) {
+  const syncStartedAt = Date.now();
+  const majStr = formatMajDate();
+  const startTasks = Date.now();
+
+  const fetchTasksRaw = async () => {
+    let taskErrorMsg: string | null = null;
+    let rawTaskData: any[][] = [];
+    let taskSourceUsed = '';
+    let isLiveTasks = false;
+
+    if (!diskOnly) {
+      try {
+        const taskBuffer = await downloadDriveFileBuffer(tasksFileId, CONFIG_DRIVE.TASKS_GID);
+        const headSample = taskBuffer.subarray(0, 200).toString('utf-8');
+        const isCsv = headSample.includes('ID_Tache') || (!headSample.startsWith('PK') && (headSample.includes(',') || headSample.includes(';')));
+        const taskWb = isCsv
+          ? XLSX.read(taskBuffer.toString('utf-8'), { type: 'string' })
+          : XLSX.read(taskBuffer, { type: 'buffer' });
+        const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
+        const taskSheet = taskWb.Sheets[taskSheetName];
+        if (taskSheet) {
+          rawTaskData = XLSX.utils.sheet_to_json(taskSheet, { header: 1 });
+          taskSourceUsed = `Google Sheet (${tasksFileId} - ${taskSheetName})`;
+          isLiveTasks = rawTaskData.length >= 2;
+          if (isLiveTasks) {
+            try {
+              writeFileAtomic(TASKS_CACHE_CSV, isCsv ? taskBuffer : XLSX.utils.sheet_to_csv(taskSheet));
+            } catch {}
+          }
+        }
+      } catch (err: unknown) {
+        taskErrorMsg = err instanceof Error ? err.message : String(err);
+        console.warn('Erreur lecture Drive pour tâches, repli cache local:', taskErrorMsg);
+      }
+    }
+
+    return { rawTaskData, taskSourceUsed, isLiveTasks, taskErrorMsg };
+  };
+
+  const [clientsRes, tasksRawRes] = await Promise.all([
+    loadClientsIndex(clientsFileId, forceRefresh, diskOnly),
+    fetchTasksRaw()
+  ]);
+
+  const { clientsIndex, clientErrorMsg, durationMs: clientsDurationMs } = clientsRes;
+  let { rawTaskData, taskSourceUsed } = tasksRawRes;
+  const { isLiveTasks, taskErrorMsg } = tasksRawRes;
+
+  if (!diskOnly) {
+    const clientsCount = Object.keys(clientsIndex).length;
+    if (clientsCount > 0) {
+      await logSyncEvent('clients', {
+        status: 'SUCCESS',
+        records: clientsCount,
+        durationMs: clientsDurationMs,
+        sourceUsed: `Google Drive (${clientsFileId})`,
+        fileId: clientsFileId
+      });
+    } else {
+      await logSyncEvent('clients', {
+        status: 'ERROR',
+        records: 0,
+        durationMs: clientsDurationMs,
+        error: clientErrorMsg || 'Aucun client lu depuis Google Drive ni depuis le cache',
+        fileId: clientsFileId
+      });
+    }
+  }
+
+  // Repli sur tasks.json persisté si Google Drive inaccessible ou en préchargement disque
+  if (rawTaskData.length < 2 && fs.existsSync(TASKS_FILE)) {
+    try {
+      const savedData = readJsonFile<{ tasks: any[]; maj?: string } | any[]>(TASKS_FILE, []);
+      const persistedList = Array.isArray(savedData) ? savedData : (savedData.tasks || []);
+      if (persistedList.length > 0) {
+        return {
+          _isLive: false,
+          success: true,
+          type: 'tasks',
+          fileId: tasksFileId,
+          source: 'Base Tâches Serveur synchronisée',
+          total: persistedList.length,
+          matchedCount: persistedList.filter((t: any) => t.trouve).length,
+          clientsCount: Object.keys(clientsIndex).length,
+          maj: (!Array.isArray(savedData) && savedData.maj) ? savedData.maj : majStr,
+          tasks: persistedList
+        };
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn('Erreur lecture TASKS_FILE:', msg);
+    }
+  }
+
+  // Repli sur cache disque local (server_data/eskiflow_taches.csv)
+  if (rawTaskData.length < 2 && fs.existsSync(TASKS_CACHE_CSV)) {
+    try {
+      const taskWb = XLSX.read(fs.readFileSync(TASKS_CACHE_CSV, 'utf-8'), { type: 'string' });
+      const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
+      const taskSheet = taskWb.Sheets[taskSheetName];
+      if (taskSheet) {
+        const parsed = XLSX.utils.sheet_to_json(taskSheet, { header: 1 }) as any[][];
+        if (parsed.length >= 2) {
+          rawTaskData = parsed;
+          taskSourceUsed = `Cache local (${path.basename(TASKS_CACHE_CSV)}) - Feuille ${taskSheetName}`;
+        }
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`Erreur lecture ${TASKS_CACHE_CSV}:`, msg);
+    }
+  }
+
+  const now = new Date();
+  const todayUtcMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+  let tasks: any[] = [];
+  if (rawTaskData.length >= 2) {
+    const tHeads = (rawTaskData[0] || []).map(norm);
+    const keys = {
+      kId: findCol(tHeads, 'id_tache', 'id'),
+      kClientCode: findCol(tHeads, 'code_client', 'client_code', 'code'),
+      kTitre: findCol(tHeads, 'titre_tache', 'titre', 'tache'),
+      kDesc: findCol(tHeads, 'description', 'desc'),
+      kEcheance: findCol(tHeads, 'date_echeance', 'echeance'),
+      kStatut: findCol(tHeads, 'statut', 'etat'),
+      kDemandeur: findCol(tHeads, 'demandeur'),
+      kDateReal: findCol(tHeads, 'date_realisation', 'realisee_le'),
+      kRealPar: findCol(tHeads, 'realise_par', 'par'),
+      kDateCrea: findCol(tHeads, 'date_creation', 'creation'),
+      kSuperviseur: findCol(tHeads, 'superviseur', 'nom_sup')
+    };
+
+    rawTaskData.slice(1).forEach((r, idx) => {
+      if (!isNonEmptyRow(r)) return;
+      const o: Record<string, any> = {};
+      tHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
+      tasks.push(buildNormalizedTask(o, idx, clientsIndex, keys, todayUtcMs));
+    });
+  }
+
+  if (tasks.length > 0) {
+    tasks = await withFileLock(TASKS_FILE, () => {
+      const saved = readJsonFile<{ tasks: any[]; maj?: string } | any[]>(TASKS_FILE, []);
+      const existingTasks: any[] = Array.isArray(saved) ? saved : (saved.tasks || []);
+      const merged = mergeSyncTasksWithWebhook(tasks, existingTasks, syncStartedAt);
+      if (isLiveTasks || !fs.existsSync(TASKS_FILE)) {
+        writeJsonFileAtomic(TASKS_FILE, { tasks: merged, maj: majStr });
+      }
+      return merged;
+    });
+
+    if (!diskOnly) {
+      const matchedCount = tasks.filter((t) => t.trouve).length;
+      await logSyncEvent('tasks', {
+        status: 'SUCCESS',
+        records: tasks.length,
+        matchedCount,
+        durationMs: Date.now() - startTasks,
+        sourceUsed: taskSourceUsed,
+        fileId: tasksFileId
+      });
+    }
+  } else if (!diskOnly) {
+    await logSyncEvent('tasks', {
+      status: 'ERROR',
+      records: 0,
+      durationMs: Date.now() - startTasks,
+      error: taskErrorMsg || 'Aucune tâche valide trouvée',
+      fileId: tasksFileId
+    });
+  }
+
+  return {
+    _isLive: isLiveTasks,
+    success: true,
+    type: 'tasks',
+    fileId: tasksFileId,
+    source: taskSourceUsed,
+    total: tasks.length,
+    matchedCount: tasks.filter((t) => t.trouve).length,
+    clientsCount: Object.keys(clientsIndex).length,
+    maj: majStr,
+    tasks
+  };
+}
+
+async function loadFrigosPayload(fileId: string, sheetParam: string, diskOnly: boolean) {
+  const startFrigos = Date.now();
+  const majStr = formatMajDate();
+  let buffer: Buffer | null = null;
+  let isLiveFrigos = false;
+
+  if (!diskOnly) {
+    try {
+      buffer = await downloadDriveFileBuffer(fileId);
+      if (buffer && buffer.length > 10000) {
+        isLiveFrigos = true;
+        try {
+          writeFileAtomic(FRIGOS_CACHE_XLSX, buffer);
+        } catch {}
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('Erreur download Drive frigos, essai du cache local:', msg);
+    }
+  }
+
+  if (!buffer && fs.existsSync(FRIGOS_CACHE_XLSX)) {
+    buffer = fs.readFileSync(FRIGOS_CACHE_XLSX);
+  }
+
+  if (!buffer) {
+    throw new Error('Impossible de télécharger le fichier des frigos.');
+  }
+
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const sheetNames = workbook.SheetNames;
+  let targetSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase());
+  if (!targetSheetName) {
+    targetSheetName = sheetNames.find(
+      (s) => s.toLowerCase().includes('freezer') || s.toLowerCase().includes('listing') || s.toLowerCase().includes('frigo')
+    );
+  }
+  if (!targetSheetName) targetSheetName = sheetNames[0];
+
+  const sheet = workbook.Sheets[targetSheetName];
+  if (!sheet) {
+    const notFoundErr = new Error(`Feuille '${sheetParam}' introuvable dans le classeur.`) as Error & { statusCode?: number };
+    notFoundErr.statusCode = 404;
+    throw notFoundErr;
+  }
+
+  const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+  if (!rawData || rawData.length < 2) {
+    const emptyErr = new Error('La feuille ne contient aucune ligne.') as Error & { statusCode?: number };
+    emptyErr.statusCode = 400;
+    throw emptyErr;
+  }
+
+  const headers = (rawData[0] || []).map(norm);
+  const idx: Record<string, string | null> = {};
+  Object.keys(FRZ_CHAMPS).forEach((k) => {
+    idx[k] = findCol(headers, ...FRZ_CHAMPS[k]);
+  });
+
+  const colLat = findCol(headers, 'latitude', 'lat');
+  const colLng = findCol(headers, 'longitude', 'lng');
+
+  const frigos: any[] = [];
+  for (let r = 1; r < rawData.length; r++) {
+    const row = rawData[r];
+    if (!isNonEmptyRow(row)) continue;
+
+    const o: Record<string, any> = {};
+    headers.forEach((h, i) => { if (h) o[h] = row[i]; });
+
+    const serialRaw = idx.serial ? o[idx.serial] : row[0];
+    const serial = String(serialRaw == null ? '' : serialRaw).trim();
+    if (!serial) continue;
+
+    const item: Record<string, any> = { serial };
+    Object.keys(FRZ_CHAMPS).forEach((k) => {
+      const colName = idx[k];
+      const val = colName ? o[colName] : '';
+      if (k.toLowerCase().includes('date')) {
+        item[k] = isoDate(val);
+      } else if (k === 'codeClient') {
+        item[k] = cleCode(val);
+      } else {
+        item[k] = val == null ? '' : String(val).trim();
+      }
+    });
+
+    item.score = item.score !== '' ? item.score : '—';
+    item.nbScan = item.nbScan !== '' ? num(item.nbScan) : 0;
+
+    const rawChef = String(item.chefZone || '').trim();
+    const rawChefUpper = rawChef.toUpperCase();
+    if (rawChefUpper.includes('BOUK') || rawChefUpper.includes('TARAK')) {
+      item.chefZone = 'BOUKOTTAYA TAREK';
+    } else if (rawChefUpper.includes('EZZAR')) {
+      item.chefZone = 'EZZAR SAMI';
+    } else if (rawChefUpper.includes('DABEGHI') || rawChefUpper.includes('DEBEGHI')) {
+      item.chefZone = 'DABEGHI LOTFI';
+    } else if (rawChefUpper.includes('JOUINI')) {
+      item.chefZone = 'JOUINI MOHAMED';
+    } else if (rawChefUpper.includes('HASNAOUI')) {
+      item.chefZone = 'MOURAD HASNAOUI';
+    } else if (rawChefUpper.includes('SOUDANI')) {
+      item.chefZone = 'SOUDANI FAHMI';
+    } else if (rawChefUpper.includes('CHOUCHENE')) {
+      item.chefZone = 'CHOUCHENE ABDELMAJID';
+    }
+
+    let lat: number | undefined;
+    let lng: number | undefined;
+    if (colLat && colLng && o[colLat] && o[colLng]) {
+      lat = num(o[colLat]);
+      lng = num(o[colLng]);
+    } else if (item.map) {
+      const m = String(item.map).match(/(-?\d{1,3}[.,]\d+)\D+(-?\d{1,3}[.,]\d+)/);
+      if (m) {
+        lat = parseFloat(m[1].replace(',', '.'));
+        lng = parseFloat(m[2].replace(',', '.'));
+      }
+    }
+
+    if (lat && lng && lat !== 0 && lng !== 0 && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      item.lat = lat;
+      item.lng = lng;
+    }
+
+    frigos.push(item);
+  }
+
+  frigos.sort((a, b) => a.serial.localeCompare(b.serial, 'fr', { numeric: true }));
+
+  if (!diskOnly) {
+    await logSyncEvent('frigos', {
+      status: 'SUCCESS',
+      records: frigos.length,
+      durationMs: Date.now() - startFrigos,
+      sourceUsed: `Google Drive (${fileId} - ${targetSheetName})`,
+      fileId
+    });
+  }
+
+  return {
+    _isLive: isLiveFrigos,
+    success: true,
+    type: 'frigos',
+    fileId,
+    sheet: targetSheetName,
+    total: frigos.length,
+    maj: majStr,
+    frigos
+  };
+}
+
+// =========================================================================
 // GOOGLE DRIVE SYNCHRONISATION ENDPOINT (AUTH + SERVER-SIDE RBAC)
 // =========================================================================
 app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -1948,196 +2558,14 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
       const clientsFileId = queryClientsFileId || (isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID);
       const cacheKey = `visites:${CONFIG_DRIVE.VISITES_FILE_ID}:${clientsFileId}`;
 
-      const result = await withSyncCache(cacheKey, forceRefresh, async () => {
-        const { clientsIndex, sourceUsed: clientsSourceUsed } = await loadClientsIndex(clientsFileId, forceRefresh);
+      const result = await withSyncCache(
+        cacheKey,
+        forceRefresh,
+        () => loadVisitesPayload(clientsFileId, forceRefresh, false),
+        () => loadVisitesPayload(clientsFileId, false, true)
+      );
 
-        const seenCodes = new Set<string>();
-        const uniqueClients: any[] = [];
-        Object.values(clientsIndex).forEach((c: any) => {
-          if (c && c.code && !seenCodes.has(c.code)) {
-            seenCodes.add(c.code);
-            uniqueClients.push({
-              code: c.code,
-              nom: c.nom,
-              chef: c.chef,
-              superviseur: c.chef,
-              cdr: c.cdr,
-              repr: c.repr,
-              codeRep: c.codeRep || '',
-              activite: c.activite || '',
-              classe: c.classe || '',
-              statut: c.statut || '',
-              ca25: c.ca25 || 0,
-              ca26: c.ca26 || 0,
-              nbrFrz: c.nbrFrz || 0,
-              routing: c.routing || '',
-              dateDernFact: c.dateDernFact || '',
-              lat: c.lat || 0,
-              lng: c.lng || 0,
-              gsm: c.gsm || ''
-            });
-          }
-        });
-
-        let rawVisiteData: any[][] = [];
-        let visiteSourceUsed = '';
-        let isLiveVisites = false;
-
-        try {
-          const visiteBuffer = await downloadDriveFileBuffer(CONFIG_DRIVE.VISITES_FILE_ID, CONFIG_DRIVE.VISITES_GID);
-          const csvStr = visiteBuffer.toString('utf-8');
-          const isCsv = csvStr.includes('ID_Visite') || csvStr.includes('CODE_CLIENT') || csvStr.includes(',');
-          const visWb = isCsv
-            ? XLSX.read(csvStr, { type: 'string' })
-            : XLSX.read(visiteBuffer, { type: 'buffer' });
-          const visSheetName = visWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || visWb.SheetNames[0];
-          const visSheet = visWb.Sheets[visSheetName];
-          if (visSheet) {
-            rawVisiteData = XLSX.utils.sheet_to_json(visSheet, { header: 1 });
-            visiteSourceUsed = `Google Sheet (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
-            isLiveVisites = rawVisiteData.length >= 2;
-            try {
-              writeFileAtomic(VISITES_CACHE_CSV, isCsv ? visiteBuffer : XLSX.utils.sheet_to_csv(visSheet));
-            } catch {}
-          }
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.warn('Erreur lecture Drive Visite Client, tentative directe / cache:', msg);
-          try {
-            const directUrl = `https://docs.google.com/spreadsheets/d/${CONFIG_DRIVE.VISITES_FILE_ID}/export?format=csv&gid=${CONFIG_DRIVE.VISITES_GID}&_t=${Date.now()}`;
-            const resDirect = await fetch(directUrl, {
-              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-              redirect: 'follow',
-              signal: AbortSignal.timeout(25000)
-            });
-            if (resDirect.ok) {
-              const csvText = await resDirect.text();
-              if (!isHtmlResponse(Buffer.from(csvText.slice(0, 512)), resDirect.headers.get('content-type')) &&
-                  (csvText.includes('ID_Visite') || csvText.includes('CODE_CLIENT'))) {
-                const directWb = XLSX.read(csvText, { type: 'string' });
-                const directSheet = directWb.Sheets[directWb.SheetNames[0]];
-                if (directSheet) {
-                  rawVisiteData = XLSX.utils.sheet_to_json(directSheet, { header: 1 });
-                  visiteSourceUsed = `Google Sheet direct (${CONFIG_DRIVE.VISITES_FILE_ID})`;
-                  isLiveVisites = rawVisiteData.length >= 2;
-                  try {
-                    writeFileAtomic(VISITES_CACHE_CSV, csvText);
-                  } catch {}
-                }
-              }
-            }
-          } catch {}
-
-          if (rawVisiteData.length < 2 && fs.existsSync(VISITES_CACHE_CSV)) {
-            try {
-              const cachedCsv = fs.readFileSync(VISITES_CACHE_CSV, 'utf-8');
-              const cachedWb = XLSX.read(cachedCsv, { type: 'string' });
-              const cachedSheet = cachedWb.Sheets[cachedWb.SheetNames[0]];
-              if (cachedSheet) {
-                rawVisiteData = XLSX.utils.sheet_to_json(cachedSheet, { header: 1 });
-                visiteSourceUsed = 'Cache local Visites Clients';
-              }
-            } catch {}
-          }
-
-          if (rawVisiteData.length < 2 && fs.existsSync(VISITES_SAMPLE_XLSX)) {
-            try {
-              const sampleWb = XLSX.readFile(VISITES_SAMPLE_XLSX);
-              const sampleSheetName = sampleWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || sampleWb.SheetNames[0];
-              const sampleSheet = sampleWb.Sheets[sampleSheetName];
-              if (sampleSheet) {
-                rawVisiteData = XLSX.utils.sheet_to_json(sampleSheet, { header: 1 });
-                visiteSourceUsed = 'Cache serveur Visites Clients (repli)';
-              }
-            } catch {}
-          }
-        }
-
-        const visites: any[] = [];
-        if (rawVisiteData.length >= 2) {
-          const vHeads = (rawVisiteData[0] || []).map(norm);
-          const kId = findCol(vHeads, 'id_visite', 'id');
-          const kDate = findCol(vHeads, 'date_visite', 'date');
-          const kPos = findCol(vHeads, 'position_pointage', 'position', 'pointage', 'gps');
-          const kCode = findCol(vHeads, 'code_client', 'client_code', 'code');
-          const kStatutGps = findCol(vHeads, 'statut_gps', 'statut');
-          const kVisiteur = findCol(vHeads, 'visiteur', 'email', 'utilisateur');
-
-          rawVisiteData.slice(1).forEach((r, idx) => {
-            if (!isNonEmptyRow(r)) return;
-            const o: Record<string, any> = {};
-            vHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
-            const rawCode = kCode ? o[kCode] : '';
-            const code = cleCode(rawCode);
-            if (!code && !(kId ? o[kId] : '')) return;
-
-            const unpadded = code.replace(/^0+/, '');
-            const cl = (code && clientsIndex[code]) || (unpadded && clientsIndex[unpadded]) || {};
-            const posRaw = String((kPos ? o[kPos] : '') || '').trim();
-            const statutGpsRaw = String((kStatutGps ? o[kStatutGps] : '') || '').trim();
-
-            let statutGps: 'Sur site' | 'Hors zone' | 'Non spécifié' = 'Non spécifié';
-            if (/sur\s*site/i.test(statutGpsRaw) || /sur\s*site/i.test(posRaw)) {
-              statutGps = 'Sur site';
-            } else if (/hors\s*zone/i.test(statutGpsRaw) || /hors\s*zone/i.test(posRaw)) {
-              statutGps = 'Hors zone';
-            }
-
-            let lat: number | undefined;
-            let lng: number | undefined;
-            let hasCoords = false;
-            const mCoords = posRaw.match(/(-?\d{1,3}[.,]\d+)\s*[,;\s]\s*(-?\d{1,3}[.,]\d+)/);
-            if (mCoords) {
-              const pLat = parseFloat(mCoords[1].replace(',', '.'));
-              const pLng = parseFloat(mCoords[2].replace(',', '.'));
-              if (
-                !isNaN(pLat) && !isNaN(pLng) &&
-                !(Math.abs(pLat) < 0.0001 && Math.abs(pLng) < 0.0001) &&
-                Math.abs(pLat) <= 90 && Math.abs(pLng) <= 180
-              ) {
-                lat = pLat;
-                lng = pLng;
-                hasCoords = true;
-              }
-            }
-
-            const visiteurEmail = String((kVisiteur ? o[kVisiteur] : '') || '').trim().toLowerCase();
-            const visiteurNom = visiteurEmail
-              ? visiteurEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
-              : 'Non renseigné';
-
-            visites.push({
-              id: String((kId ? o[kId] : '') || `VIS-${idx + 1}`),
-              date: isoDate(kDate ? o[kDate] : ''),
-              codeClient: code || String(rawCode || '').trim(),
-              clientNom: cl.nom || code || 'Client inconnu',
-              activite: cl.activite || '',
-              gsm: cl.gsm || '',
-              positionRaw: posRaw,
-              statutGps,
-              hasCoords,
-              lat,
-              lng,
-              visiteurEmail,
-              visiteurNom
-            });
-          });
-        }
-
-        return {
-          _isLive: isLiveVisites && Object.keys(clientsIndex).length > 0,
-          success: true,
-          type: 'visites',
-          source: `${clientsSourceUsed || 'Base Clients'} + ${visiteSourceUsed}`,
-          totalVisites: visites.length,
-          totalClients: uniqueClients.length,
-          maj: majStr,
-          visites,
-          clients: uniqueClients
-        };
-      });
-
-      return res.json(result);
+      return sendJsonCompressed(req, res, result);
     }
 
     // -------------------------------------------------------------
@@ -2153,212 +2581,12 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
       const tasksFileId = queryTasksFileId || queryFileId || (isValidDriveId(savedConfig.tasksFileId) ? savedConfig.tasksFileId : CONFIG_DRIVE.TASKS_FILE_ID);
       const cacheKey = `overview:${tasksFileId}:${clientsFileId}`;
 
-      const fullPayload = await withSyncCache(cacheKey, forceRefresh, async () => {
-        const syncStartedAt = Date.now();
-        const { clientsIndex, clientErrorMsg, durationMs: clientsDurationMs } = await loadClientsIndex(clientsFileId, forceRefresh);
-
-        const clientsCount = Object.keys(clientsIndex).length;
-        if (clientsCount > 0) {
-          await logSyncEvent('clients', {
-            status: 'SUCCESS',
-            records: clientsCount,
-            durationMs: clientsDurationMs,
-            sourceUsed: `Google Drive (${clientsFileId})`,
-            fileId: clientsFileId
-          });
-        } else {
-          await logSyncEvent('clients', {
-            status: 'ERROR',
-            records: 0,
-            durationMs: clientsDurationMs,
-            error: clientErrorMsg || 'Aucun client lu depuis Google Drive ni depuis le cache',
-            fileId: clientsFileId
-          });
-        }
-
-        const startTasks = Date.now();
-        let taskErrorMsg: string | null = null;
-        let rawTaskData: any[][] = [];
-        let taskSourceUsed = '';
-        let isLiveTasks = false;
-
-        try {
-          const taskBuffer = await downloadDriveFileBuffer(tasksFileId, CONFIG_DRIVE.TASKS_GID);
-          const headSample = taskBuffer.subarray(0, 200).toString('utf-8');
-          const isCsv = headSample.includes('ID_Tache') || (!headSample.startsWith('PK') && (headSample.includes(',') || headSample.includes(';')));
-          const taskWb = isCsv
-            ? XLSX.read(taskBuffer.toString('utf-8'), { type: 'string' })
-            : XLSX.read(taskBuffer, { type: 'buffer' });
-          const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
-          const taskSheet = taskWb.Sheets[taskSheetName];
-          if (taskSheet) {
-            rawTaskData = XLSX.utils.sheet_to_json(taskSheet, { header: 1 });
-            taskSourceUsed = `Google Sheet (${tasksFileId} - ${taskSheetName})`;
-            isLiveTasks = rawTaskData.length >= 2;
-            if (isLiveTasks) {
-              try {
-                writeFileAtomic(TASKS_CACHE_CSV, isCsv ? taskBuffer : XLSX.utils.sheet_to_csv(taskSheet));
-              } catch {}
-            }
-          }
-        } catch (err: unknown) {
-          taskErrorMsg = err instanceof Error ? err.message : String(err);
-          console.warn('Erreur lecture Drive pour tâches, tentative directe Google Sheet CSV:', taskErrorMsg);
-          try {
-            const directUrl = `https://docs.google.com/spreadsheets/d/${tasksFileId}/export?format=csv&gid=${CONFIG_DRIVE.TASKS_GID}&_t=${Date.now()}`;
-            const resDirect = await fetch(directUrl, {
-              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-              redirect: 'follow',
-              signal: AbortSignal.timeout(25000)
-            });
-            if (resDirect.ok) {
-              const csvText = await resDirect.text();
-              if (!isHtmlResponse(Buffer.from(csvText.slice(0, 512)), resDirect.headers.get('content-type')) &&
-                  (csvText.includes('ID_Tache') || csvText.includes(','))) {
-                const directWb = XLSX.read(csvText, { type: 'string' });
-                const directSheet = directWb.Sheets[directWb.SheetNames[0]];
-                if (directSheet) {
-                  rawTaskData = XLSX.utils.sheet_to_json(directSheet, { header: 1 });
-                  taskSourceUsed = `Google Sheet direct (${tasksFileId} - ${CONFIG_DRIVE.TASKS_GID})`;
-                  isLiveTasks = rawTaskData.length >= 2;
-                  if (isLiveTasks) {
-                    try {
-                      writeFileAtomic(TASKS_CACHE_CSV, csvText);
-                    } catch {}
-                  }
-                }
-              }
-            }
-          } catch (eDirect: unknown) {
-            const msg = eDirect instanceof Error ? eDirect.message : String(eDirect);
-            console.warn('Erreur repli direct Google Sheet CSV:', msg);
-          }
-        }
-
-        // Repli sur tasks.json persisté si Google Drive inaccessible
-        if (rawTaskData.length < 2 && fs.existsSync(TASKS_FILE)) {
-          try {
-            const savedData = readJsonFile<{ tasks: any[]; maj?: string } | any[]>(TASKS_FILE, []);
-            const persistedList = Array.isArray(savedData) ? savedData : (savedData.tasks || []);
-            if (persistedList.length > 0) {
-              return {
-                _isLive: false,
-                success: true,
-                type: 'tasks',
-                fileId: tasksFileId,
-                source: 'Base Tâches Serveur synchronisée',
-                total: persistedList.length,
-                matchedCount: persistedList.filter((t: any) => t.trouve).length,
-                clientsCount: Object.keys(clientsIndex).length,
-                maj: (!Array.isArray(savedData) && savedData.maj) ? savedData.maj : majStr,
-                tasks: persistedList
-              };
-            }
-          } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
-            console.warn('Erreur lecture TASKS_FILE:', msg);
-          }
-        }
-
-        // Repli sur cache disque local (server_data/eskiflow_taches.csv)
-        if (rawTaskData.length < 2) {
-          const localCandidates = [TASKS_CACHE_CSV];
-          for (const localPath of localCandidates) {
-            if (fs.existsSync(localPath)) {
-              try {
-                const isCsv = localPath.endsWith('.csv') || !localPath.endsWith('.xlsx');
-                const taskWb = isCsv
-                  ? XLSX.read(fs.readFileSync(localPath, 'utf-8'), { type: 'string' })
-                  : XLSX.read(fs.readFileSync(localPath), { type: 'buffer' });
-                const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
-                const taskSheet = taskWb.Sheets[taskSheetName];
-                if (taskSheet) {
-                  const parsed = XLSX.utils.sheet_to_json(taskSheet, { header: 1 }) as any[][];
-                  if (parsed.length >= 2) {
-                    rawTaskData = parsed;
-                    taskSourceUsed = `Cache local (${path.basename(localPath)}) - Feuille ${taskSheetName}`;
-                    break;
-                  }
-                }
-              } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : String(err);
-                console.warn(`Erreur lecture ${localPath}:`, msg);
-              }
-            }
-          }
-        }
-
-        const now = new Date();
-        const todayUtcMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-
-        let tasks: any[] = [];
-        if (rawTaskData.length >= 2) {
-          const tHeads = (rawTaskData[0] || []).map(norm);
-          const keys = {
-            kId: findCol(tHeads, 'id_tache', 'id'),
-            kClientCode: findCol(tHeads, 'code_client', 'client_code', 'code'),
-            kTitre: findCol(tHeads, 'titre_tache', 'titre', 'tache'),
-            kDesc: findCol(tHeads, 'description', 'desc'),
-            kEcheance: findCol(tHeads, 'date_echeance', 'echeance'),
-            kStatut: findCol(tHeads, 'statut', 'etat'),
-            kDemandeur: findCol(tHeads, 'demandeur'),
-            kDateReal: findCol(tHeads, 'date_realisation', 'realisee_le'),
-            kRealPar: findCol(tHeads, 'realise_par', 'par'),
-            kDateCrea: findCol(tHeads, 'date_creation', 'creation'),
-            kSuperviseur: findCol(tHeads, 'superviseur', 'nom_sup')
-          };
-
-          rawTaskData.slice(1).forEach((r, idx) => {
-            if (!isNonEmptyRow(r)) return;
-            const o: Record<string, any> = {};
-            tHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
-            tasks.push(buildNormalizedTask(o, idx, clientsIndex, keys, todayUtcMs));
-          });
-        }
-
-        if (tasks.length > 0) {
-          tasks = await withFileLock(TASKS_FILE, () => {
-            const saved = readJsonFile<{ tasks: any[]; maj?: string } | any[]>(TASKS_FILE, []);
-            const existingTasks: any[] = Array.isArray(saved) ? saved : (saved.tasks || []);
-            const merged = mergeSyncTasksWithWebhook(tasks, existingTasks, syncStartedAt);
-            if (isLiveTasks || !fs.existsSync(TASKS_FILE)) {
-              writeJsonFileAtomic(TASKS_FILE, { tasks: merged, maj: majStr });
-            }
-            return merged;
-          });
-
-          const matchedCount = tasks.filter((t) => t.trouve).length;
-          await logSyncEvent('tasks', {
-            status: 'SUCCESS',
-            records: tasks.length,
-            matchedCount,
-            durationMs: Date.now() - startTasks,
-            sourceUsed: taskSourceUsed,
-            fileId: tasksFileId
-          });
-        } else {
-          await logSyncEvent('tasks', {
-            status: 'ERROR',
-            records: 0,
-            durationMs: Date.now() - startTasks,
-            error: taskErrorMsg || 'Aucune tâche valide trouvée',
-            fileId: tasksFileId
-          });
-        }
-
-        return {
-          _isLive: isLiveTasks,
-          success: true,
-          type: 'tasks',
-          fileId: tasksFileId,
-          source: taskSourceUsed,
-          total: tasks.length,
-          matchedCount: tasks.filter((t) => t.trouve).length,
-          clientsCount: Object.keys(clientsIndex).length,
-          maj: majStr,
-          tasks
-        };
-      });
+      const fullPayload = await withSyncCache(
+        cacheKey,
+        forceRefresh,
+        () => loadOverviewPayload(tasksFileId, clientsFileId, forceRefresh, false),
+        () => loadOverviewPayload(tasksFileId, clientsFileId, false, true)
+      );
 
       // Apply server-side RBAC filtering per authenticated user
       const allTasks: any[] = Array.isArray(fullPayload.tasks) ? fullPayload.tasks : [];
@@ -2372,7 +2600,7 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
             demandeur: t.demandeur
           }, authUser));
 
-      return res.json({
+      return sendJsonCompressed(req, res, {
         ...fullPayload,
         total: filteredTasks.length,
         matchedCount: filteredTasks.filter((t) => t.trouve).length,
@@ -2460,7 +2688,7 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
         };
       });
 
-      return res.json(result);
+      return sendJsonCompressed(req, res, result);
     }
 
     // -------------------------------------------------------------
@@ -2470,155 +2698,16 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
       return res.status(403).json({ success: false, error: 'Accès non autorisé à ce module' });
     }
 
-    const startFrigos = Date.now();
     const fileId = queryFileId || CONFIG_DRIVE.FRIGOS_FILE_ID;
     const sheetParam = String(req.query.sheet || CONFIG_DRIVE.FRIGOS_SHEET).trim();
     const cacheKey = `frigos:${fileId}:${sheetParam}`;
 
-    const fullFrigosPayload = await withSyncCache(cacheKey, forceRefresh, async () => {
-      let buffer: Buffer | null = null;
-      let isLiveFrigos = false;
-      try {
-        buffer = await downloadDriveFileBuffer(fileId);
-        if (buffer && buffer.length > 10000) {
-          isLiveFrigos = true;
-          try {
-            writeFileAtomic(FRIGOS_CACHE_XLSX, buffer);
-          } catch {}
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn('Erreur download Drive frigos, essai du cache local:', msg);
-        if (fs.existsSync(FRIGOS_CACHE_XLSX)) {
-          buffer = fs.readFileSync(FRIGOS_CACHE_XLSX);
-        }
-      }
-
-      if (!buffer) {
-        throw new Error('Impossible de télécharger le fichier des frigos.');
-      }
-      const workbook = XLSX.read(buffer, { type: 'buffer' });
-      const sheetNames = workbook.SheetNames;
-      let targetSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase());
-      if (!targetSheetName) {
-        targetSheetName = sheetNames.find(
-          (s) => s.toLowerCase().includes('freezer') || s.toLowerCase().includes('listing') || s.toLowerCase().includes('frigo')
-        );
-      }
-      if (!targetSheetName) targetSheetName = sheetNames[0];
-
-      const sheet = workbook.Sheets[targetSheetName];
-      if (!sheet) {
-        const notFoundErr = new Error(`Feuille '${sheetParam}' introuvable dans le classeur.`) as Error & { statusCode?: number };
-        notFoundErr.statusCode = 404;
-        throw notFoundErr;
-      }
-
-      const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-      if (!rawData || rawData.length < 2) {
-        const emptyErr = new Error('La feuille ne contient aucune ligne.') as Error & { statusCode?: number };
-        emptyErr.statusCode = 400;
-        throw emptyErr;
-      }
-
-      const headers = (rawData[0] || []).map(norm);
-      const idx: Record<string, string | null> = {};
-      Object.keys(FRZ_CHAMPS).forEach((k) => {
-        idx[k] = findCol(headers, ...FRZ_CHAMPS[k]);
-      });
-
-      // Hoisted outside loop (no repeated findCol on 7k+ rows)
-      const colLat = findCol(headers, 'latitude', 'lat');
-      const colLng = findCol(headers, 'longitude', 'lng');
-
-      const frigos: any[] = [];
-      for (let r = 1; r < rawData.length; r++) {
-        const row = rawData[r];
-        if (!isNonEmptyRow(row)) continue;
-
-        const o: Record<string, any> = {};
-        headers.forEach((h, i) => { if (h) o[h] = row[i]; });
-
-        const serialRaw = idx.serial ? o[idx.serial] : row[0];
-        const serial = String(serialRaw == null ? '' : serialRaw).trim();
-        if (!serial) continue;
-
-        const item: Record<string, any> = { serial };
-        Object.keys(FRZ_CHAMPS).forEach((k) => {
-          const colName = idx[k];
-          const val = colName ? o[colName] : '';
-          if (k.toLowerCase().includes('date')) {
-            item[k] = isoDate(val);
-          } else if (k === 'codeClient') {
-            item[k] = cleCode(val);
-          } else {
-            item[k] = val == null ? '' : String(val).trim();
-          }
-        });
-
-        item.score = item.score !== '' ? item.score : '—';
-        item.nbScan = item.nbScan !== '' ? num(item.nbScan) : 0;
-
-        const rawChef = String(item.chefZone || '').trim();
-        const rawChefUpper = rawChef.toUpperCase();
-        if (rawChefUpper.includes('BOUK') || rawChefUpper.includes('TARAK')) {
-          item.chefZone = 'BOUKOTTAYA TAREK';
-        } else if (rawChefUpper.includes('EZZAR')) {
-          item.chefZone = 'EZZAR SAMI';
-        } else if (rawChefUpper.includes('DABEGHI') || rawChefUpper.includes('DEBEGHI')) {
-          item.chefZone = 'DABEGHI LOTFI';
-        } else if (rawChefUpper.includes('JOUINI')) {
-          item.chefZone = 'JOUINI MOHAMED';
-        } else if (rawChefUpper.includes('HASNAOUI')) {
-          item.chefZone = 'MOURAD HASNAOUI';
-        } else if (rawChefUpper.includes('SOUDANI')) {
-          item.chefZone = 'SOUDANI FAHMI';
-        } else if (rawChefUpper.includes('CHOUCHENE')) {
-          item.chefZone = 'CHOUCHENE ABDELMAJID';
-        }
-
-        let lat: number | undefined;
-        let lng: number | undefined;
-        if (colLat && colLng && o[colLat] && o[colLng]) {
-          lat = num(o[colLat]);
-          lng = num(o[colLng]);
-        } else if (item.map) {
-          const m = String(item.map).match(/(-?\d{1,3}[.,]\d+)\D+(-?\d{1,3}[.,]\d+)/);
-          if (m) {
-            lat = parseFloat(m[1].replace(',', '.'));
-            lng = parseFloat(m[2].replace(',', '.'));
-          }
-        }
-
-        if (lat && lng && lat !== 0 && lng !== 0 && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-          item.lat = lat;
-          item.lng = lng;
-        }
-
-        frigos.push(item);
-      }
-
-      frigos.sort((a, b) => a.serial.localeCompare(b.serial, 'fr', { numeric: true }));
-
-      await logSyncEvent('frigos', {
-        status: 'SUCCESS',
-        records: frigos.length,
-        durationMs: Date.now() - startFrigos,
-        sourceUsed: `Google Drive (${fileId} - ${targetSheetName})`,
-        fileId
-      });
-
-      return {
-        _isLive: isLiveFrigos,
-        success: true,
-        type: 'frigos',
-        fileId,
-        sheet: targetSheetName,
-        total: frigos.length,
-        maj: majStr,
-        frigos
-      };
-    });
+    const fullFrigosPayload = await withSyncCache(
+      cacheKey,
+      forceRefresh,
+      () => loadFrigosPayload(fileId, sheetParam, false),
+      () => loadFrigosPayload(fileId, sheetParam, true)
+    );
 
     const allFrigos: any[] = Array.isArray(fullFrigosPayload.frigos) ? fullFrigosPayload.frigos : [];
     const filteredFrigos = (authUser.isAdmin || authUser.isGlobalManager)
@@ -2631,7 +2720,7 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
           repr: f.nomRep
         }, authUser));
 
-    return res.json({
+    return sendJsonCompressed(req, res, {
       ...fullFrigosPayload,
       total: filteredFrigos.length,
       frigos: filteredFrigos
@@ -2901,6 +2990,30 @@ app.post('/api/config/tasks-file-id', requireAuth, requireAdmin, async (req: Aut
   return res.json({ success: true, tasksFileId: cleaned });
 });
 
+async function warmStartupCaches() {
+  try {
+    const savedConfig = readJsonFile<Record<string, any>>(CONFIG_FILE, {});
+    const clientsFileId = isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
+    const tasksFileId = isValidDriveId(savedConfig.tasksFileId) ? savedConfig.tasksFileId : CONFIG_DRIVE.TASKS_FILE_ID;
+
+    // 1. Pré-chargement disque ultra-rapide en RAM
+    await Promise.allSettled([
+      withSyncCache(`overview:${tasksFileId}:${clientsFileId}`, false, () => loadOverviewPayload(tasksFileId, clientsFileId, false, false), () => loadOverviewPayload(tasksFileId, clientsFileId, false, true)),
+      withSyncCache(`visites:${CONFIG_DRIVE.VISITES_FILE_ID}:${clientsFileId}`, false, () => loadVisitesPayload(clientsFileId, false, false), () => loadVisitesPayload(clientsFileId, false, true)),
+      withSyncCache(`frigos:${CONFIG_DRIVE.FRIGOS_FILE_ID}:${CONFIG_DRIVE.FRIGOS_SHEET}`, false, () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, false), () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, true))
+    ]);
+
+    // 2. Actualisation live en arrière-plan depuis Google Drive
+    await Promise.allSettled([
+      withSyncCache(`overview:${tasksFileId}:${clientsFileId}`, true, () => loadOverviewPayload(tasksFileId, clientsFileId, false, false)),
+      withSyncCache(`visites:${CONFIG_DRIVE.VISITES_FILE_ID}:${clientsFileId}`, true, () => loadVisitesPayload(clientsFileId, false, false)),
+      withSyncCache(`frigos:${CONFIG_DRIVE.FRIGOS_FILE_ID}:${CONFIG_DRIVE.FRIGOS_SHEET}`, true, () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, false))
+    ]);
+  } catch (err) {
+    console.warn('[Warmup] Erreur pré-chargement:', err instanceof Error ? err.message : err);
+  }
+}
+
 // =========================================================================
 // SERVER BOOTSTRAP (VITE IN DEV, STATIC DIST IN PROD)
 // =========================================================================
@@ -2945,6 +3058,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Serveur prêt sur http://0.0.0.0:${PORT} (mode: ${isProd ? 'production' : 'development'})`);
+    setTimeout(() => { warmStartupCaches(); }, 100);
   });
 }
 

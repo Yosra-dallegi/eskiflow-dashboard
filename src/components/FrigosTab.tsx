@@ -20,7 +20,9 @@ import {
   Snowflake,
   Users,
   CheckCircle2,
-  Clock
+  Clock,
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 import { escapeHtml, filterFrigos, fmt, frDate } from '../utils/helpers';
 
@@ -28,6 +30,9 @@ ChartJS.register(DoughnutController, ArcElement, Tooltip, Legend);
 
 interface FrigosTabProps {
   frigoData: FrigoData;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   zSerial: string;
   zStatuts?: string[];
   zAnnees?: string[];
@@ -45,6 +50,9 @@ const MAX_FRIGOS_MARKERS = 1500;
 
 export const FrigosTab: React.FC<FrigosTabProps> = ({
   frigoData,
+  isLoading = false,
+  error = null,
+  onRetry,
   zSerial,
   zStatuts = [],
   zAnnees = [],
@@ -284,6 +292,44 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
 
   return (
     <div className="space-y-4">
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 shadow-xs"
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">Impossible de charger le parc frigos</div>
+              <p className="text-rose-700 mt-0.5">{error}</p>
+            </div>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={isLoading}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Réessayer</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {frigoData.frigos.length === 0 && isLoading && (
+        <div className="rounded-2xl bg-white border border-slate-200 p-6 flex flex-col items-center justify-center text-center gap-3 shadow-xs">
+          <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
+          <div>
+            <div className="text-sm font-bold text-slate-900">Chargement du parc frigos en cours...</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Récupération du parc matériel et des données de conformité.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* KPIs */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="rounded-2xl p-4 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">

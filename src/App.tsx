@@ -122,11 +122,15 @@ export default function App() {
   // Mode d'accès actif (initialisé à l'email authentifié ; l'Admin peut prévisualiser un autre périmètre)
   const [accessMode, setAccessMode] = useState<string>('');
 
-  // Datasets
-  const [tasks, setTasks] = useState<TaskItem[]>(() => computeTaskFields(INITIAL_TASKS));
-  const [frigoData, setFrigoData] = useState<FrigoData>(INITIAL_FRIGOS);
+  // Datasets (aucune donnée fictive au démarrage)
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [frigoData, setFrigoData] = useState<FrigoData>({ frigos: [], maj: '' });
   const [visiteData, setVisiteData] = useState<VisiteData>({ visites: [], clients: [], maj: '' });
+  const [isSyncingOverview, setIsSyncingOverview] = useState<boolean>(false);
+  const [isSyncingFrigos, setIsSyncingFrigos] = useState<boolean>(false);
   const [isSyncingVisites, setIsSyncingVisites] = useState<boolean>(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [frigosError, setFrigosError] = useState<string | null>(null);
   const [visitesError, setVisitesError] = useState<string | null>(null);
 
   // Liste des managers et permissions par CDZ/collaborateur
@@ -151,6 +155,8 @@ export default function App() {
   const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const visitesAbortRef = useRef<AbortController | null>(null);
+  const visitesBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const visitesBgRetryCountRef = useRef<number>(0);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -166,6 +172,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (visitesBgTimerRef.current) clearTimeout(visitesBgTimerRef.current);
       if (refreshAbortRef.current) refreshAbortRef.current.abort();
       if (visitesAbortRef.current) visitesAbortRef.current.abort();
     };
@@ -358,10 +365,15 @@ export default function App() {
     setAuthUser(null);
     setAccessMode('');
     setAuthError(null);
-    setTasks(computeTaskFields(INITIAL_TASKS));
-    setFrigoData(INITIAL_FRIGOS);
+    setTasks([]);
+    setFrigoData({ frigos: [], maj: '' });
     setVisiteData({ visites: [], clients: [], maj: '' });
+    setOverviewError(null);
+    setFrigosError(null);
     setVisitesError(null);
+    setIsSyncingOverview(false);
+    setIsSyncingFrigos(false);
+    setIsSyncingVisites(false);
     setLastMaj('');
     setSyncFeedback(null);
     setIsAccessModalOpen(false);
@@ -445,6 +457,18 @@ export default function App() {
       setVisiteData(nextVisData);
       setVisitesError(null);
       await storageService.saveVisitesData(nextVisData);
+      if (visitesBgTimerRef.current) {
+        clearTimeout(visitesBgTimerRef.current);
+        visitesBgTimerRef.current = null;
+      }
+      if (data.backgroundRefreshing && !showFeedback && visitesBgRetryCountRef.current < 2) {
+        visitesBgRetryCountRef.current += 1;
+        visitesBgTimerRef.current = setTimeout(() => {
+          syncVisitesFromServer(false);
+        }, 6000);
+      } else if (!data.backgroundRefreshing) {
+        visitesBgRetryCountRef.current = 0;
+      }
       if (showFeedback) {
         showSyncFeedback({
           type: 'success',
@@ -466,6 +490,7 @@ export default function App() {
     }
   }, [authUser, accessMode, showSyncFeedback]);
 
+  // Chargement des Visites Clients (prioritaire sur l'onglet pVisites, différé sinon pour ne pas ralentir l'ouverture)
   useEffect(() => {
     if (!authUser || !canAccessVisites) {
       setVisiteData({ visites: [], clients: [], maj: '' });
@@ -473,21 +498,32 @@ export default function App() {
       return;
     }
     let cancelled = false;
+    let delayedTimer: ReturnType<typeof setTimeout> | null = null;
+
     storageService.loadVisitesData().then((cached) => {
       if (!cancelled && cached && (cached.visites?.length > 0 || cached.clients?.length > 0)) {
         setVisiteData(cached);
       }
     });
-    syncVisitesFromServer(false);
+
+    if (activeTab === 'pVisites') {
+      syncVisitesFromServer(false);
+    } else {
+      delayedTimer = setTimeout(() => {
+        if (!cancelled) syncVisitesFromServer(false);
+      }, 1200);
+    }
+
     return () => {
       cancelled = true;
+      if (delayedTimer) clearTimeout(delayedTimer);
       if (visitesAbortRef.current) {
         visitesAbortRef.current.abort();
       }
     };
   }, [authUser, canAccessVisites, syncVisitesFromServer]);
 
-  // Relance automatique si l'utilisateur ouvre l'onglet Visites alors que les données sont encore vides
+  // Relance automatique si l'utilisateur bascule sur l'onglet Visites alors que les données sont encore vides
   useEffect(() => {
     if (
       activeTab === 'pVisites' &&
@@ -517,6 +553,7 @@ export default function App() {
 
     let cancelled = false;
     let syncInterval: ReturnType<typeof setInterval> | null = null;
+    let backgroundRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let visibilityHandler: (() => void) | null = null;
     let currentSyncAbort: AbortController | null = null;
 
@@ -539,6 +576,7 @@ export default function App() {
         if (!cancelled && maj) setLastMaj(maj);
 
         let lastSyncTime = Date.now();
+        let bgFollowupCount = 0;
 
         const runAutoSync = (force = false) => {
           if (cancelled) return;
@@ -552,7 +590,10 @@ export default function App() {
           const controller = new AbortController();
           currentSyncAbort = controller;
           lastSyncTime = Date.now();
+          let needsBackgroundFollowup = false;
 
+          setIsSyncingOverview(true);
+          setOverviewError(null);
           fetch(`/api/sync-drive?type=overview&_t=${Date.now()}`, {
             credentials: 'include',
             signal: controller.signal
@@ -565,7 +606,9 @@ export default function App() {
               return data;
             })
             .then((data) => {
-              if (!cancelled && data.tasks && data.tasks.length > 0) {
+              if (cancelled) return;
+              setOverviewError(null);
+              if (data.tasks) {
                 const computed = computeTaskFields(data.tasks);
                 setTasks(computed);
                 storageService.saveTasks(computed);
@@ -574,13 +617,27 @@ export default function App() {
                   storageService.saveLastMaj(data.maj);
                 }
               }
+              if (data.backgroundRefreshing && !needsBackgroundFollowup && bgFollowupCount < 2) {
+                needsBackgroundFollowup = true;
+                bgFollowupCount += 1;
+                if (backgroundRefreshTimer) clearTimeout(backgroundRefreshTimer);
+                backgroundRefreshTimer = setTimeout(() => {
+                  if (!cancelled) runAutoSync(true);
+                }, 6000);
+              }
             })
             .catch((e) => {
-              if (e?.name !== 'AbortError') {
+              if (e?.name !== 'AbortError' && !cancelled) {
                 console.warn('Auto-sync tasks error:', e);
+                setOverviewError(e?.message || 'Erreur lors de la synchronisation des tâches.');
               }
+            })
+            .finally(() => {
+              if (!cancelled) setIsSyncingOverview(false);
             });
 
+          setIsSyncingFrigos(true);
+          setFrigosError(null);
           fetch(`/api/sync-drive?type=frigos&_t=${Date.now()}`, {
             credentials: 'include',
             signal: controller.signal
@@ -593,16 +650,30 @@ export default function App() {
               return data;
             })
             .then((data) => {
-              if (!cancelled && data.frigos && data.frigos.length > 0) {
+              if (cancelled) return;
+              setFrigosError(null);
+              if (data.frigos) {
                 const normData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
                 setFrigoData(normData);
                 storageService.saveFrigos(normData);
               }
+              if (data.backgroundRefreshing && !needsBackgroundFollowup && bgFollowupCount < 2) {
+                needsBackgroundFollowup = true;
+                bgFollowupCount += 1;
+                if (backgroundRefreshTimer) clearTimeout(backgroundRefreshTimer);
+                backgroundRefreshTimer = setTimeout(() => {
+                  if (!cancelled) runAutoSync(true);
+                }, 6000);
+              }
             })
             .catch((e) => {
-              if (e?.name !== 'AbortError') {
+              if (e?.name !== 'AbortError' && !cancelled) {
                 console.warn('Auto-sync frigos error:', e);
+                setFrigosError(e?.message || 'Erreur lors de la synchronisation des frigos.');
               }
+            })
+            .finally(() => {
+              if (!cancelled) setIsSyncingFrigos(false);
             });
         };
 
@@ -625,6 +696,7 @@ export default function App() {
     return () => {
       cancelled = true;
       if (syncInterval) clearInterval(syncInterval);
+      if (backgroundRefreshTimer) clearTimeout(backgroundRefreshTimer);
       if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
       if (currentSyncAbort) currentSyncAbort.abort();
     };
@@ -1157,7 +1229,12 @@ export default function App() {
           onOpenInstallModal={() => setIsInstallModalOpen(true)}
           onOpenAccessControl={isAdmin ? () => setIsAccessModalOpen(true) : undefined}
           onOpenAppSheetLinks={isAdmin ? () => setIsAppSheetLinksOpen(true) : undefined}
-          isRefreshing={isSyncingDrive || isSyncingVisites}
+          isRefreshing={
+            isSyncingDrive ||
+            (activeTab === 'pOverview' && isSyncingOverview) ||
+            (activeTab === 'pFrigos' && isSyncingFrigos) ||
+            (activeTab === 'pVisites' && isSyncingVisites)
+          }
           hasUpdate={hasUpdate}
           onApplyUpdate={applyUpdate}
           isAdmin={isAdmin}
@@ -1246,6 +1323,9 @@ export default function App() {
                 <OverviewTab
                   tasks={filteredTasks}
                   allTasksCount={scopedTasks.length}
+                  isLoading={isSyncingOverview || isSyncingDrive}
+                  error={overviewError}
+                  onRetry={handleRefresh}
                   onConsultTask={handleConsultTask}
                 />
               </ErrorBoundary>
@@ -1255,6 +1335,9 @@ export default function App() {
               <ErrorBoundary scopeLabel="Suivi des Frigos">
                 <FrigosTab
                   frigoData={scopedFrigoData}
+                  isLoading={isSyncingFrigos || isSyncingDrive}
+                  error={frigosError}
+                  onRetry={handleRefresh}
                   zSerial={zSerial}
                   zStatuts={zStatuts}
                   zAnnees={zAnnees}
