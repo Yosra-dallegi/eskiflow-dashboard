@@ -29,7 +29,8 @@ import {
   Users,
   Check,
   AlertTriangle,
-  TrendingUp
+  TrendingUp,
+  Loader2
 } from 'lucide-react';
 import { VisiteData, VisiteClientRow, VisiteItem } from '../types/task';
 import { getCdzForSupervisor, EMAIL_TO_NAME } from '../data/cdzHierarchy';
@@ -50,6 +51,7 @@ ChartJS.register(
 interface VisitesTabProps {
   visiteData: VisiteData;
   isLoading: boolean;
+  error?: string | null;
   onRefresh: () => void;
   vDateFrom: string;
   vDateTo: string;
@@ -114,6 +116,7 @@ function formatDistance(meters: number | null): string {
 export const VisitesTab: React.FC<VisitesTabProps> = ({
   visiteData,
   isLoading,
+  error = null,
   onRefresh,
   vDateFrom,
   vDateTo,
@@ -133,7 +136,9 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(50);
   const [showZoneSummary, setShowZoneSummary] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
+  );
   const [mapLayerMode, setMapLayerMode] = useState<'clients' | 'visites' | 'both'>('clients');
 
   // Charts refs
@@ -791,7 +796,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             `<div style="font-family:Inter,sans-serif;font-size:11px;line-height:1.45">
               <b>${escapeHtml(r.nom)}</b> <span style="opacity:0.7">(#${escapeHtml(r.code)})</span><br/>
               Zone: ${escapeHtml(r.chef)} · Rep: ${escapeHtml(r.repr)}<br/>
-              <b>${r.nbVisites} visite(s)</b> · ${r.nbSurSite} ✅ / ${r.nbHorsZone} ❌<br/>
+              <b>${r.nbVisites} visite(s)</b> · ${r.nbSurSite} sur site / ${r.nbHorsZone} hors zone<br/>
               Statut: <b>${escapeHtml(r.statutConformite)}</b>
             </div>`
           );
@@ -821,7 +826,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
 
           marker.bindTooltip(
             `<div style="font-family:Inter,sans-serif;font-size:11px;line-height:1.45">
-              <b>Pointage ${isOk ? '✅ Sur site' : '❌ Hors zone'}</b><br/>
+              <b>Pointage : ${isOk ? 'Sur site' : 'Hors zone'}</b><br/>
               Client: ${escapeHtml(row?.nom || vis.clientNom || vis.codeClient)} (#${escapeHtml(vis.codeClient)})<br/>
               Date: ${escapeHtml(frDate(vis.date))} · Par: ${escapeHtml(resolveVisitorDisplayName(vis.visiteurEmail, vis.visiteurNom))}<br/>
               ${dist != null ? `Écart GPS: <b>${escapeHtml(formatDistance(dist))}</b>` : ''}
@@ -864,9 +869,18 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     }
   }, [locatedClientsForMap, locatedVisitsForMap, mapLayerMode]);
 
-  // Cleanup Leaflet map on unmount
+  // Cleanup & ResizeObserver Leaflet pour mobile/tablette
   useEffect(() => {
+    const el = mapContainerRef.current;
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        mapInstance.current?.invalidateSize();
+      });
+      observer.observe(el);
+    }
     return () => {
+      observer?.disconnect();
       mapInstance.current?.remove();
       mapInstance.current = null;
       layerGroup.current = null;
@@ -885,8 +899,47 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     return 'bg-slate-100 text-slate-600 border-slate-200';
   };
 
+  const hasData = (visiteData.clients?.length || 0) > 0 || (visiteData.visites?.length || 0) > 0;
+
   return (
-    <div className="space-y-4 text-slate-900 font-['Inter',sans-serif]">
+    <div className="space-y-4 text-slate-900 font-['Inter',sans-serif] min-w-0">
+      {/* Alerte erreur ou chargement initial visible sur smartphone */}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 shadow-xs"
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">Impossible de charger les Visites Clients</div>
+              <p className="text-rose-700 mt-0.5">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isLoading}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer shrink-0 disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Réessayer</span>
+          </button>
+        </div>
+      )}
+
+      {!hasData && isLoading && (
+        <div className="rounded-2xl bg-white border border-slate-200 p-6 flex flex-col items-center justify-center text-center gap-3 shadow-xs">
+          <Loader2 className="w-6 h-6 text-emerald-600 animate-spin" />
+          <div>
+            <div className="text-sm font-bold text-slate-900">Chargement des Visites Clients...</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Synchronisation de la Base Clients et des pointages terrain en cours.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Header épuré style SaaS Fintech */}
       <div className="rounded-2xl bg-white border border-slate-200/90 p-4 sm:p-5 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -1076,17 +1129,17 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 w-full sm:w-auto">
             {[
-              { id: 'clients' as const, label: 'Clients (Base)' },
-              { id: 'visites' as const, label: 'Pointages Visites' },
+              { id: 'clients' as const, label: 'Clients' },
+              { id: 'visites' as const, label: 'Visites' },
               { id: 'both' as const, label: 'Rapprochement GPS' }
             ].map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => setMapLayerMode(m.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   mapLayerMode === m.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'

@@ -7,7 +7,7 @@ import {
   Snowflake,
   MoreVertical,
   X,
-  Sparkles,
+  ArrowUpCircle,
   ShieldCheck,
   Crown,
   Lock,
@@ -126,7 +126,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center justify-between gap-2 sm:gap-4 flex-wrap">
           {/* Brand */}
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-blue-700 via-indigo-600 to-sky-500 text-white flex items-center justify-center font-bold text-base sm:text-lg shadow-md shadow-blue-500/25 shrink-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center font-bold text-base sm:text-lg shadow-xs shrink-0">
               <Snowflake className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -149,16 +149,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </div>
 
-          {/* Desktop Modern Views Bar */}
-          <div className="hidden md:flex items-center gap-1.5 bg-gradient-to-r from-slate-100 via-blue-50/60 to-indigo-50/50 p-1.5 rounded-2xl border border-blue-200/50 shadow-inner">
+          {/* Desktop Views Bar */}
+          <div className="hidden md:flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl border border-slate-200">
             {(!allowedModules || allowedModules.includes('pOverview')) && (
               <button
                 type="button"
                 onClick={() => setActiveTab('pOverview')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
                   activeTab === 'pOverview'
-                    ? 'bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-                    : 'text-slate-600 hover:text-blue-700 hover:bg-white/80'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                 }`}
               >
                 <LayoutGrid className="w-4 h-4" />
@@ -169,10 +169,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('pFrigos')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
                   activeTab === 'pFrigos'
-                    ? 'bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-                    : 'text-slate-600 hover:text-blue-700 hover:bg-white/80'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                 }`}
               >
                 <Snowflake className="w-4 h-4" />
@@ -270,16 +270,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            {/* Icône animée Mise à jour */}
+            {/* Bouton Mise à jour */}
             {hasUpdate && onApplyUpdate && (
               <button
                 type="button"
                 onClick={onApplyUpdate}
-                title="Une nouvelle version est disponible ! Cliquez pour mettre à jour."
-                className="relative flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 rounded-xl shadow-md shadow-emerald-500/30 transition cursor-pointer border border-emerald-300 ring-2 ring-emerald-400/60 animate-pulse group"
+                title="Une nouvelle version est disponible. Cliquez pour mettre à jour."
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition cursor-pointer border border-emerald-500"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-200 animate-spin" style={{ animationDuration: '3s' }} />
-                <span className="hidden xs:inline">Version dispo !</span>
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline">Mise à jour</span>
                 <span className="xs:hidden">MàJ</span>
               </button>
             )}
@@ -291,10 +291,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               disabled={isRefreshing}
               aria-label="Actualiser les données"
               title="Actualiser les données"
-              className={`flex items-center justify-center w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 text-xs font-semibold text-white rounded-xl transition shadow-sm ${
+              className={`flex items-center justify-center w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 text-xs font-semibold text-white rounded-xl transition shadow-xs ${
                 isRefreshing
                   ? 'bg-blue-400 cursor-wait'
-                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-blue-500/20 cursor-pointer'
+                  : 'bg-blue-600 hover:bg-blue-700 cursor-pointer'
               }`}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />

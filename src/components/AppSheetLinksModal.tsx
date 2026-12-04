@@ -102,16 +102,16 @@ export const AppSheetLinksModal: React.FC<AppSheetLinksModalProps> = ({
         className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col border border-slate-200"
       >
         {/* Header */}
-        <div className="px-5 py-4 bg-gradient-to-r from-blue-700 via-indigo-600 to-sky-600 text-white flex items-center justify-between gap-3 flex-wrap shrink-0">
+        <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between gap-3 flex-wrap shrink-0 border-b border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 bg-white/15 rounded-xl backdrop-blur-md shrink-0">
-              <Link2 className="w-5 h-5 text-white" />
+            <div className="p-2 bg-slate-800 rounded-xl border border-slate-700 shrink-0">
+              <Link2 className="w-5 h-5 text-blue-400" />
             </div>
             <div className="min-w-0">
               <h2 id="appsheet-modal-title" className="text-base font-bold tracking-tight">
                 Liens d'Intégration AppSheet & Web
               </h2>
-              <p className="text-xs text-blue-100">
+              <p className="text-xs text-slate-300">
                 Raccourcis par module (?view=tasks / ?view=frigos) et liens directs sécurisés
               </p>
             </div>

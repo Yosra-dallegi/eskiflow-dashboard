@@ -23,7 +23,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   LayoutGrid,
-  Table
+  Table,
+  BarChart3,
+  CheckCircle2,
+  Clock,
+  TrendingUp
 } from 'lucide-react';
 import { findCdzBudget } from '../data/cdzData';
 import { escapeHtml, fmt, pct, frDate } from '../utils/helpers';
@@ -379,18 +383,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     <div className="space-y-4">
       {/* Drive Sync Banner */}
       {allTasksCount <= 12 && (
-        <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-2xl p-4 shadow-sm border border-blue-600/40 flex items-center justify-between gap-4 flex-wrap">
+        <div className="bg-[#0F172A] text-white rounded-2xl p-4 shadow-xs border border-slate-800 flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center font-bold text-lg">
-              📊
+            <div className="w-10 h-10 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center shrink-0">
+              <BarChart3 className="w-5 h-5" />
             </div>
             <div>
               <h4 className="text-sm font-bold text-white flex items-center gap-2">
                 <span>Vue d'ensemble connectée à Google Drive</span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-500/30 text-blue-200 border border-blue-400/30">Prêt</span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Prêt</span>
               </h4>
-              <p className="text-xs text-blue-200 mt-0.5">
-                Cliquez sur le bouton bleu <strong>« Actualiser »</strong> en haut pour synchroniser vos tâches depuis Google Drive.
+              <p className="text-xs text-slate-300 mt-0.5">
+                Cliquez sur <strong>« Actualiser »</strong> en haut pour synchroniser vos tâches depuis Google Drive.
               </p>
             </div>
           </div>
@@ -410,35 +414,71 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
-        <div className="rounded-xl sm:rounded-2xl p-3 sm:p-4 text-white shadow-xs bg-gradient-to-br from-blue-600 to-indigo-600">
-          <b className="block text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">{tasks.length}</b>
-          <span className="text-[11px] sm:text-xs text-blue-100 font-medium">Tâches</span>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+        <div className="rounded-2xl p-3.5 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Tâches</span>
+            <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-slate-900 mt-2 tabular-nums">{fmt(tasks.length)}</b>
+          <span className="text-[11px] text-slate-400 mt-0.5">Périmètre filtré</span>
         </div>
 
-        <div className="rounded-xl sm:rounded-2xl p-3 sm:p-4 text-white shadow-xs bg-gradient-to-br from-emerald-600 to-teal-500">
-          <b className="block text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">{done}</b>
-          <span className="text-[11px] sm:text-xs text-emerald-100 font-medium">Terminées</span>
+        <div className="rounded-2xl p-3.5 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Terminées</span>
+            <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-emerald-700 mt-2 tabular-nums">{fmt(done)}</b>
+          <span className="text-[11px] text-slate-400 mt-0.5">Clôturées</span>
         </div>
 
-        <div className="rounded-xl sm:rounded-2xl p-3 sm:p-4 text-white shadow-xs bg-gradient-to-br from-amber-600 to-amber-500">
-          <b className="block text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">{wait}</b>
-          <span className="text-[11px] sm:text-xs text-amber-100 font-medium">En attente</span>
+        <div className="rounded-2xl p-3.5 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">En attente</span>
+            <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+              <Clock className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-amber-700 mt-2 tabular-nums">{fmt(wait)}</b>
+          <span className="text-[11px] text-slate-400 mt-0.5">À traiter</span>
         </div>
 
-        <div className="rounded-xl sm:rounded-2xl p-3 sm:p-4 text-white shadow-xs bg-gradient-to-br from-rose-600 to-red-500">
-          <b className="block text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">{late}</b>
-          <span className="text-[11px] sm:text-xs text-rose-100 font-medium">En retard</span>
+        <div className="rounded-2xl p-3.5 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">En retard</span>
+            <span className="w-6 h-6 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+              <AlertTriangle className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-rose-600 mt-2 tabular-nums">{fmt(late)}</b>
+          <span className="text-[11px] text-slate-400 mt-0.5">Échéance dépassée</span>
         </div>
 
-        <div className="rounded-xl sm:rounded-2xl p-3 sm:p-4 text-white shadow-xs bg-gradient-to-br from-sky-600 to-cyan-500">
-          <b className="block text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">{pct(done, tasks.length)} %</b>
-          <span className="text-[11px] sm:text-xs text-sky-100 font-medium truncate">Taux réalisation</span>
+        <div className="rounded-2xl p-3.5 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Taux réalisation</span>
+            <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+              <TrendingUp className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-blue-700 mt-2 tabular-nums">{pct(done, tasks.length)}%</b>
+          <span className="text-[11px] text-slate-400 mt-0.5">Sur total filtré</span>
         </div>
 
-        <div className="rounded-xl sm:rounded-2xl p-3 sm:p-4 text-white shadow-xs bg-gradient-to-br from-indigo-700 to-indigo-500">
-          <b className="block text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">{avg}{ecLength ? ' j' : ''}</b>
-          <span className="text-[11px] sm:text-xs text-indigo-100 font-medium truncate">Écart moyen vs éch.</span>
+        <div className="rounded-2xl p-3.5 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Écart moyen</span>
+            <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+              <Calendar className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-slate-900 mt-2 tabular-nums">{avg}{ecLength ? ' j' : ''}</b>
+          <span className="text-[11px] text-slate-400 mt-0.5">Délai vs échéance</span>
         </div>
       </div>
 
@@ -485,8 +525,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                       <td className="py-2 px-2.5 font-medium text-slate-900">
                         <div className="whitespace-nowrap">{o.k}</div>
                         {cdz && (
-                          <div className="text-[10px] text-slate-400 font-normal">
-                            📍 {cdz.zone.split('-')[0].trim()}
+                          <div className="text-[10px] text-slate-400 font-normal flex items-center gap-1 mt-0.5">
+                            <MapPin className="w-2.5 h-2.5 shrink-0" />
+                            <span>{cdz.zone.split('-')[0].trim()}</span>
                           </div>
                         )}
                       </td>

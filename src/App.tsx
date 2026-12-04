@@ -127,6 +127,7 @@ export default function App() {
   const [frigoData, setFrigoData] = useState<FrigoData>(INITIAL_FRIGOS);
   const [visiteData, setVisiteData] = useState<VisiteData>({ visites: [], clients: [], maj: '' });
   const [isSyncingVisites, setIsSyncingVisites] = useState<boolean>(false);
+  const [visitesError, setVisitesError] = useState<string | null>(null);
 
   // Liste des managers et permissions par CDZ/collaborateur
   const [managersList, setManagersList] = useState<ManagerUser[]>(() => {
@@ -360,6 +361,7 @@ export default function App() {
     setTasks(computeTaskFields(INITIAL_TASKS));
     setFrigoData(INITIAL_FRIGOS);
     setVisiteData({ visites: [], clients: [], maj: '' });
+    setVisitesError(null);
     setLastMaj('');
     setSyncFeedback(null);
     setIsAccessModalOpen(false);
@@ -422,6 +424,7 @@ export default function App() {
     visitesAbortRef.current = controller;
 
     setIsSyncingVisites(true);
+    setVisitesError(null);
     try {
       const forceParam = showFeedback ? '&force=1' : '';
       const res = await fetch(`/api/sync-drive?type=visites${forceParam}&_t=${Date.now()}`, {
@@ -440,6 +443,7 @@ export default function App() {
         totalClients: data.totalClients
       };
       setVisiteData(nextVisData);
+      setVisitesError(null);
       await storageService.saveVisitesData(nextVisData);
       if (showFeedback) {
         showSyncFeedback({
@@ -449,8 +453,10 @@ export default function App() {
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
+      const errMsg = err?.message || 'Impossible de charger les Visites Clients depuis le serveur.';
+      setVisitesError(errMsg);
       if (showFeedback) {
-        showSyncFeedback({ type: 'error', message: err?.message || 'Erreur synchronisation Visites Clients.' });
+        showSyncFeedback({ type: 'error', message: errMsg });
       }
     } finally {
       if (visitesAbortRef.current === controller) {
@@ -480,6 +486,30 @@ export default function App() {
       }
     };
   }, [authUser, canAccessVisites, syncVisitesFromServer]);
+
+  // Relance automatique si l'utilisateur ouvre l'onglet Visites alors que les données sont encore vides
+  useEffect(() => {
+    if (
+      activeTab === 'pVisites' &&
+      authUser &&
+      canAccessVisites &&
+      !isSyncingVisites &&
+      !visitesError &&
+      visiteData.clients.length === 0 &&
+      visiteData.visites.length === 0
+    ) {
+      syncVisitesFromServer(false);
+    }
+  }, [
+    activeTab,
+    authUser,
+    canAccessVisites,
+    isSyncingVisites,
+    visitesError,
+    visiteData.clients.length,
+    visiteData.visites.length,
+    syncVisitesFromServer
+  ]);
 
   // Chargement des données : IndexedDB + /api/sync-drive uniquement (aucun CSV/XLSX statique parallèle)
   useEffect(() => {
@@ -965,16 +995,16 @@ export default function App() {
   // --- ÉCRAN DE CHARGEMENT DE SESSION ---
   if (isCheckingSession) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 flex items-center justify-center p-4">
-        <div className="bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-8 text-center shadow-2xl space-y-4 max-w-xs w-full">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-600 to-sky-400 text-white shadow-lg mx-auto">
-            <Snowflake className="w-7 h-7" />
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-['Inter',sans-serif]">
+        <div className="bg-white border border-slate-200 rounded-2xl p-7 text-center shadow-sm space-y-4 max-w-xs w-full">
+          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[#0F172A] text-white mx-auto">
+            <Snowflake className="w-6 h-6" />
           </div>
-          <div className="flex items-center justify-center gap-2 text-white text-sm font-semibold">
-            <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
+          <div className="flex items-center justify-center gap-2 text-slate-900 text-sm font-semibold">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
             <span>Vérification de la session...</span>
           </div>
-          <p className="text-xs text-blue-200/70">Eskiflow · Vilavi</p>
+          <p className="text-xs text-slate-500">Eskiflow · Vilavi</p>
         </div>
       </div>
     );
@@ -1093,11 +1123,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen antialiased p-2.5 sm:p-5 pb-24 md:pb-8 ${
-        isVisitesView
-          ? "bg-[#F8FAFC] text-slate-900 font-['Inter',sans-serif]"
-          : 'bg-gradient-to-br from-slate-100 via-blue-50/70 to-indigo-50/50 text-[#14213D] font-sans'
-      }`}
+      className="min-h-screen antialiased p-2.5 sm:p-5 pb-24 md:pb-8 bg-[#F8FAFC] text-slate-900 font-['Inter',sans-serif]"
     >
       {/* Notification de mise à jour */}
       <UpdateNotificationBanner
@@ -1248,6 +1274,7 @@ export default function App() {
                 <VisitesTab
                   visiteData={visiteData}
                   isLoading={isSyncingVisites}
+                  error={visitesError}
                   onRefresh={() => syncVisitesFromServer(true)}
                   vDateFrom={vDateFrom}
                   vDateTo={vDateTo}

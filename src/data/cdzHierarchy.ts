@@ -382,8 +382,8 @@ export function isVisitesConfidentialAuthorized(accessMode?: string | null): boo
 }
 
 export const ALL_MODULES: { key: ModuleKey; label: string; icon: string; desc: string }[] = [
-  { key: 'pOverview', label: 'Suivi des Tâches', icon: '📋', desc: 'Performance commerciale, avancement et cartographie' },
-  { key: 'pFrigos', label: 'Suivi des Frigos', icon: '❄️', desc: 'Parc de matériel, conformité GPS et détection des risques' }
+  { key: 'pOverview', label: 'Suivi des Tâches', icon: 'tasks', desc: 'Performance commerciale, avancement et cartographie' },
+  { key: 'pFrigos', label: 'Suivi des Frigos', icon: 'frigos', desc: 'Parc de matériel, conformité GPS et détection des risques' }
 ];
 
 export interface CdzPermissions {

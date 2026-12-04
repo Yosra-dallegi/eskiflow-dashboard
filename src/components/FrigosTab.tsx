@@ -16,7 +16,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   MapPin,
-  RotateCcw
+  RotateCcw,
+  Snowflake,
+  Users,
+  CheckCircle2,
+  Clock
 } from 'lucide-react';
 import { escapeHtml, filterFrigos, fmt, frDate } from '../utils/helpers';
 
@@ -282,32 +286,56 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
     <div className="space-y-4">
       {/* KPIs */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="rounded-2xl p-4 text-white shadow-sm bg-gradient-to-br from-blue-600 to-indigo-600">
-          <b className="block text-2xl lg:text-3xl font-extrabold tracking-tight">
+        <div className="rounded-2xl p-4 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Frigos</span>
+            <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Snowflake className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-slate-900 mt-2 tabular-nums">
             {filteredFrigos.length.toLocaleString('fr-FR')}
           </b>
-          <span className="text-xs text-blue-100 font-medium">Frigos</span>
+          <span className="text-[11px] text-slate-400 mt-0.5">Matériel filtré</span>
         </div>
 
-        <div className="rounded-2xl p-4 text-white shadow-sm bg-gradient-to-br from-sky-600 to-cyan-500">
-          <b className="block text-2xl lg:text-3xl font-extrabold tracking-tight">
+        <div className="rounded-2xl p-4 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Clients distincts</span>
+            <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
+              <Users className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-slate-900 mt-2 tabular-nums">
             {distinctClients.toLocaleString('fr-FR')}
           </b>
-          <span className="text-xs text-sky-100 font-medium">Clients distincts</span>
+          <span className="text-[11px] text-slate-400 mt-0.5">Points de vente équipés</span>
         </div>
 
-        <div className="rounded-2xl p-4 text-white shadow-sm bg-gradient-to-br from-emerald-600 to-teal-500">
-          <b className="block text-2xl lg:text-3xl font-extrabold tracking-tight">
+        <div className="rounded-2xl p-4 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Frigos scannés</span>
+            <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-emerald-700 mt-2 tabular-nums">
             {scannes.toLocaleString('fr-FR')}
           </b>
-          <span className="text-xs text-emerald-100 font-medium">Frigos scannés</span>
+          <span className="text-[11px] text-slate-400 mt-0.5">Contrôlés sur terrain</span>
         </div>
 
-        <div className="rounded-2xl p-4 text-white shadow-sm bg-gradient-to-br from-amber-600 to-amber-500">
-          <b className="block text-2xl lg:text-3xl font-extrabold tracking-tight">
+        <div className="rounded-2xl p-4 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-medium text-slate-500">Non scannés</span>
+            <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+              <Clock className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <b className="block text-2xl font-bold tracking-tight text-amber-700 mt-2 tabular-nums">
             {(filteredFrigos.length - scannes).toLocaleString('fr-FR')}
           </b>
-          <span className="text-xs text-amber-100 font-medium">Non scannés</span>
+          <span className="text-[11px] text-slate-400 mt-0.5">En attente de scan</span>
         </div>
       </div>
 
