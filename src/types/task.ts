@@ -194,3 +194,25 @@ export interface VisiteData {
   totalClients?: number;
 }
 
+export interface AuthUser {
+  email: string;
+  nom: string;
+  role: string;
+  isAdmin: boolean;
+  isGlobalManager: boolean;
+  canAccessVisites: boolean;
+  allowedModules: ('pOverview' | 'pFrigos' | 'pVisites')[];
+}
+
+export interface FrigoFilters {
+  zSerial: string;
+  zStatuts: string[];
+  zAnnees: string[];
+  zContrats: string[];
+  zReps: string[];
+  zSups: string[];
+  zChefs: string[];
+  zRisques: string[];
+  zActions: string[];
+}
+

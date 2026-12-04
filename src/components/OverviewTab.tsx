@@ -1,10 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Chart as ChartJS, registerables } from 'chart.js';
+import {
+  Chart as ChartJS,
+  BarController,
+  BarElement,
+  DoughnutController,
+  ArcElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+  Legend
+} from 'chart.js';
 import L from 'leaflet';
 import { TaskItem } from '../types/task';
 import {
-  Check,
-  Clock,
   AlertTriangle,
   MapPin,
   Eye,
@@ -18,8 +26,18 @@ import {
   Table
 } from 'lucide-react';
 import { findCdzBudget } from '../data/cdzData';
+import { escapeHtml, fmt, pct, frDate } from '../utils/helpers';
 
-ChartJS.register(...registerables);
+ChartJS.register(
+  BarController,
+  BarElement,
+  DoughnutController,
+  ArcElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+  Legend
+);
 
 interface OverviewTabProps {
   tasks: TaskItem[];
@@ -33,10 +51,7 @@ const COL = {
   late: '#D6455D'
 };
 
-const esc = (s?: any) => String(s == null ? '' : s);
-const fmt = (n: number) => Math.round(n).toLocaleString('fr-FR');
-const pct = (a: number, b: number) => (b ? Math.round((a * 100) / b) : 0);
-const fr = (s?: string) => (s ? s.split('-').reverse().join('/') : '');
+const MAX_OVERVIEW_MARKERS = 1000;
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({
   tasks,
@@ -50,7 +65,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   // Remise à la page 1 si la liste filtrée change
   useEffect(() => {
     setCurrentPage(1);
-  }, [tasks.length]);
+  }, [tasks]);
 
   // Chart refs
   const chartChefRef = useRef<HTMLCanvasElement | null>(null);
@@ -67,14 +82,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const layerGroup = useRef<L.LayerGroup | null>(null);
 
   // Derived counts calculés de manière mémoïsée pour éviter les lags
-  const { done, late, wait, avg, ecLength, nonMatch, mapLocatedCount } = useMemo(() => {
+  const { done, late, wait, avg, ecLength, nonMatch } = useMemo(() => {
     let d = 0;
     let l = 0;
     let w = 0;
     let sumEc = 0;
     let countEc = 0;
     let nm = 0;
-    let loc = 0;
 
     for (let i = 0; i < tasks.length; i++) {
       const t = tasks[i];
@@ -87,7 +101,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         countEc++;
       }
       if (!t.trouve) nm++;
-      if (t.lat && t.lng && t.lat !== 0) loc++;
     }
 
     const average = countEc ? (sumEc / countEc).toFixed(1) : '–';
@@ -97,10 +110,33 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       wait: w,
       avg: average,
       ecLength: countEc,
-      nonMatch: nm,
-      mapLocatedCount: loc
+      nonMatch: nm
     };
   }, [tasks]);
+
+  // Clients uniques géolocalisés (source unique pour compteur et carte)
+  const locatedClients = useMemo(() => {
+    const byClient: Record<string, { t: TaskItem; done: number; wait: number; late: number; titres: string[] }> = {};
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i];
+      const la = t.lat;
+      const lo = t.lng;
+      if (!la || !lo || la === 0 || lo === 0 || Math.abs(la) > 90 || Math.abs(lo) > 180) continue;
+      if (!byClient[t.code]) {
+        byClient[t.code] = { t, done: 0, wait: 0, late: 0, titres: [] };
+      }
+      if (t.done) byClient[t.code].done++;
+      else if (t.late) byClient[t.code].late++;
+      else byClient[t.code].wait++;
+      if (byClient[t.code].titres.length < 4) {
+        byClient[t.code].titres.push(`${t.titre} — ${t.etat}`);
+      }
+    }
+    return Object.values(byClient);
+  }, [tasks]);
+
+  const mapLocatedCount = locatedClients.length;
+  const isMapTruncated = mapLocatedCount > MAX_OVERVIEW_MARKERS;
 
   // Agrégations mémoïsées
   const { byChef, byTitre, mat, realFiltered, titres } = useMemo(() => {
@@ -171,93 +207,113 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     return tasks.slice(start, start + pageSize);
   }, [tasks, safePage, pageSize]);
 
-  // Chart rendering effect
+  // Chart rendering effect (mise à jour incrémentale sans détruire les instances existantes)
   useEffect(() => {
-    // 1. Chart Chef
+    const chefLabels = byChef.map((o) => o.k);
+    const chefDatasets = [
+      { label: 'Terminées', data: byChef.map((o) => o.done), backgroundColor: COL.ok },
+      { label: 'En attente', data: byChef.map((o) => o.wait), backgroundColor: COL.wait },
+      { label: 'En retard', data: byChef.map((o) => o.late), backgroundColor: COL.late }
+    ];
+
     if (chartChefRef.current) {
-      if (chartChefInstance.current) chartChefInstance.current.destroy();
-      chartChefInstance.current = new ChartJS(chartChefRef.current, {
-        type: 'bar',
-        data: {
-          labels: byChef.map((o) => o.k),
-          datasets: [
-            { label: 'Terminées', data: byChef.map((o) => o.done), backgroundColor: COL.ok },
-            { label: 'En attente', data: byChef.map((o) => o.wait), backgroundColor: COL.wait },
-            { label: 'En retard', data: byChef.map((o) => o.late), backgroundColor: COL.late }
-          ]
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: { duration: 250 },
-          scales: { x: { stacked: true }, y: { stacked: true } },
-          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
-        }
-      });
+      if (chartChefInstance.current && chartChefInstance.current.canvas === chartChefRef.current) {
+        chartChefInstance.current.data.labels = chefLabels;
+        chartChefInstance.current.data.datasets = chefDatasets;
+        chartChefInstance.current.update('none');
+      } else {
+        chartChefInstance.current?.destroy();
+        chartChefInstance.current = new ChartJS(chartChefRef.current, {
+          type: 'bar',
+          data: { labels: chefLabels, datasets: chefDatasets },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 250 },
+            scales: { x: { stacked: true }, y: { stacked: true } },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+          }
+        });
+      }
     }
 
-    // 2. Chart Titre
+    const titreLabels = byTitre.map((o) => o.k);
+    const titreDatasets = [
+      { label: 'Terminées', data: byTitre.map((o) => o.done), backgroundColor: COL.ok },
+      { label: 'En attente', data: byTitre.map((o) => o.wait), backgroundColor: COL.wait },
+      { label: 'En retard', data: byTitre.map((o) => o.late), backgroundColor: COL.late }
+    ];
+
     if (chartTitreRef.current) {
-      if (chartTitreInstance.current) chartTitreInstance.current.destroy();
-      chartTitreInstance.current = new ChartJS(chartTitreRef.current, {
-        type: 'bar',
-        data: {
-          labels: byTitre.map((o) => o.k),
-          datasets: [
-            { label: 'Terminées', data: byTitre.map((o) => o.done), backgroundColor: COL.ok },
-            { label: 'En attente', data: byTitre.map((o) => o.wait), backgroundColor: COL.wait },
-            { label: 'En retard', data: byTitre.map((o) => o.late), backgroundColor: COL.late }
-          ]
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: { duration: 250 },
-          scales: { x: { stacked: true }, y: { stacked: true } },
-          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
-        }
-      });
+      if (chartTitreInstance.current && chartTitreInstance.current.canvas === chartTitreRef.current) {
+        chartTitreInstance.current.data.labels = titreLabels;
+        chartTitreInstance.current.data.datasets = titreDatasets;
+        chartTitreInstance.current.update('none');
+      } else {
+        chartTitreInstance.current?.destroy();
+        chartTitreInstance.current = new ChartJS(chartTitreRef.current, {
+          type: 'bar',
+          data: { labels: titreLabels, datasets: titreDatasets },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 250 },
+            scales: { x: { stacked: true }, y: { stacked: true } },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+          }
+        });
+      }
     }
 
-    // 3. Chart Etat
     if (chartEtatRef.current) {
-      if (chartEtatInstance.current) chartEtatInstance.current.destroy();
-      chartEtatInstance.current = new ChartJS(chartEtatRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: ['Terminées', 'En attente', 'En retard'],
-          datasets: [
-            {
-              data: [done, wait, late],
-              backgroundColor: [COL.ok, COL.wait, COL.late]
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: { duration: 250 },
-          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
-        }
-      });
+      if (chartEtatInstance.current && chartEtatInstance.current.canvas === chartEtatRef.current) {
+        chartEtatInstance.current.data.datasets[0].data = [done, wait, late];
+        chartEtatInstance.current.update('none');
+      } else {
+        chartEtatInstance.current?.destroy();
+        chartEtatInstance.current = new ChartJS(chartEtatRef.current, {
+          type: 'doughnut',
+          data: {
+            labels: ['Terminées', 'En attente', 'En retard'],
+            datasets: [
+              {
+                data: [done, wait, late],
+                backgroundColor: [COL.ok, COL.wait, COL.late]
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 250 },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+          }
+        });
+      }
     }
-
-    return () => {
-      chartChefInstance.current?.destroy();
-      chartTitreInstance.current?.destroy();
-      chartEtatInstance.current?.destroy();
-    };
   }, [byChef, byTitre, done, wait, late]);
 
-  // Leaflet map initialization effect (optimisé avec limitation à 350 marqueurs)
+  // Cleanup Chart.js instances on unmount
+  useEffect(() => {
+    return () => {
+      chartChefInstance.current?.destroy();
+      chartChefInstance.current = null;
+      chartTitreInstance.current?.destroy();
+      chartTitreInstance.current = null;
+      chartEtatInstance.current?.destroy();
+      chartEtatInstance.current = null;
+    };
+  }, []);
+
+  // Leaflet map update effect (limité à MAX_OVERVIEW_MARKERS avec indicateur visuel)
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
     if (!mapInstance.current) {
       const map = L.map(mapContainerRef.current, { preferCanvas: true }).setView([34.5, 9.5], 6.5);
-      const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 18,
         attribution: '© OpenStreetMap'
       }).addTo(map);
@@ -269,22 +325,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     if (layerGroup.current && mapInstance.current) {
       layerGroup.current.clearLayers();
 
-      const byClient: Record<string, { t: TaskItem; done: number; wait: number; late: number; titres: string[] }> = {};
-      for (let i = 0; i < tasks.length; i++) {
-        const t = tasks[i];
-        if (!t.lat || !t.lng || t.lat === 0) continue;
-        if (!byClient[t.code]) {
-          byClient[t.code] = { t, done: 0, wait: 0, late: 0, titres: [] };
-        }
-        if (t.done) byClient[t.code].done++;
-        else if (t.late) byClient[t.code].late++;
-        else byClient[t.code].wait++;
-        if (byClient[t.code].titres.length < 4) {
-          byClient[t.code].titres.push(`${t.titre} — ${t.etat}`);
-        }
-      }
-
-      const clientList = Object.values(byClient).slice(0, 350);
+      const clientList = locatedClients.slice(0, MAX_OVERVIEW_MARKERS);
       const pts: [number, number][] = [];
 
       clientList.forEach((c) => {
@@ -295,12 +336,12 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         const col = c.late ? COL.late : c.wait ? COL.wait : COL.ok;
         const html = `
           <div style="font-family: inherit; font-size: 12px; line-height: 1.4;">
-            <b style="font-size: 13px; color: #14213D;">${esc(c.t.clientNom || c.t.code)}</b><br>
-            <span style="color: #64748B;">Code : </span><b>${esc(c.t.code)}</b><br>
-            <span style="color: #64748B;">Chef de zone : </span><b>${esc(c.t.chef)}</b><br>
-            <span style="color: #64748B;">CA 2026 : </span><b>${fmt(c.t.ca26 || 0)} DT</b>
+            <b style="font-size: 13px; color: #14213D;">${escapeHtml(c.t.clientNom || c.t.code)}</b><br>
+            <span style="color: #64748B;">Code : </span><b>${escapeHtml(c.t.code)}</b><br>
+            <span style="color: #64748B;">Chef de zone : </span><b>${escapeHtml(c.t.chef || '—')}</b><br>
+            <span style="color: #64748B;">CA 2026 : </span><b>${escapeHtml(fmt(c.t.ca26 || 0))} DT</b>
             <hr style="margin: 6px 0; border: 0; border-top: 1px solid #E2E8F0;">
-            ${c.titres.map((ti) => `<div style="font-size: 11px;">• ${esc(ti)}</div>`).join('')}
+            ${c.titres.map((ti) => `<div style="font-size: 11px;">• ${escapeHtml(ti)}</div>`).join('')}
           </div>
         `;
 
@@ -320,9 +361,19 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         mapInstance.current.fitBounds(pts, { padding: [30, 30], maxZoom: 12 });
       }
 
-      setTimeout(() => mapInstance.current?.invalidateSize(), 150);
+      const timer = window.setTimeout(() => mapInstance.current?.invalidateSize(), 150);
+      return () => window.clearTimeout(timer);
     }
-  }, [tasks]);
+  }, [locatedClients]);
+
+  // Cleanup Leaflet map on unmount
+  useEffect(() => {
+    return () => {
+      mapInstance.current?.remove();
+      mapInstance.current = null;
+      layerGroup.current = null;
+    };
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -470,14 +521,20 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
       {/* Carte des clients */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
             <MapPin className="w-4 h-4 text-blue-600" />
-            Carte des clients
+            <span>Carte des clients</span>
             <span className="text-xs font-normal text-slate-500">
-              ({mapLocatedCount} clients géolocalisés)
+              ({fmt(mapLocatedCount)} client{mapLocatedCount > 1 ? 's' : ''} géolocalisé{mapLocatedCount > 1 ? 's' : ''})
             </span>
           </h2>
+          {isMapTruncated && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              Affichage limité à {fmt(MAX_OVERVIEW_MARKERS)} clients sur {fmt(mapLocatedCount)}
+            </span>
+          )}
         </div>
         <div ref={mapContainerRef} className="h-[380px] w-full rounded-xl z-0 overflow-hidden border border-slate-200" />
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100">
@@ -661,7 +718,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         ? 'bg-[#2E9E6B]'
                         : t.etat === 'En retard'
                         ? 'bg-[#D6455D]'
-                        : 'bg-[#E0A526]'
+                        : 'bg-[#B45309]'
                     }`}
                   >
                     {t.etat}
@@ -683,7 +740,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     {t.echeance && (
                       <span className="flex items-center gap-1 text-slate-600">
                         <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
-                        <span>{fr(t.echeance)}</span>
+                        <span>{frDate(t.echeance)}</span>
                       </span>
                     )}
                   </div>
@@ -747,7 +804,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   <td className="py-2 px-3 max-w-[240px] truncate font-medium text-slate-800" title={t.titre}>
                     {t.titre}
                   </td>
-                  <td className="py-2 px-2.5 font-mono text-slate-600 whitespace-nowrap">{fr(t.echeance)}</td>
+                  <td className="py-2 px-2.5 font-mono text-slate-600 whitespace-nowrap">{frDate(t.echeance)}</td>
                   <td className="py-2 px-2.5 whitespace-nowrap">
                     <span
                       className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold text-white ${
@@ -755,13 +812,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                           ? 'bg-[#2E9E6B]'
                           : t.etat === 'En retard'
                           ? 'bg-[#D6455D]'
-                          : 'bg-[#E0A526]'
+                          : 'bg-[#B45309]'
                       }`}
                     >
                       {t.etat}
                     </span>
                   </td>
-                  <td className="py-2 px-2.5 font-mono text-slate-600 whitespace-nowrap">{fr(t.dateReal) || '—'}</td>
+                  <td className="py-2 px-2.5 font-mono text-slate-600 whitespace-nowrap">{frDate(t.dateReal) || '—'}</td>
                   <td className="py-2 px-2.5 whitespace-nowrap">{t.realisePar || '—'}</td>
                   <td className="py-2 px-2.5 whitespace-nowrap text-slate-500">{t.demandeur || '—'}</td>
                 </tr>

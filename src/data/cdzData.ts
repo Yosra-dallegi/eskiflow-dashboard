@@ -1,4 +1,4 @@
-import { CdzBudget } from '../types/task';
+import type { CdzBudget } from '../types/task';
 
 export const CDZ_LIST: CdzBudget[] = [
   {
@@ -11,7 +11,7 @@ export const CDZ_LIST: CdzBudget[] = [
   },
   {
     cdzEmail: 'debeghi.lotfi@vilavi.tn',
-    nom: 'Lotfi Debeghi',
+    nom: 'DABEGHI LOTFI',
     aliases: ['DABEGHI LOTFI', 'LOTFI DABEGHI', 'DEBEGHI LOTFI', 'LOTFI DEBEGHI'],
     zone: 'GABÈS - KÉBILI - TATAOUINE - MÉDENINE',
     budgetHabillageHt: 35000,

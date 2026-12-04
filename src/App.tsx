@@ -1,26 +1,26 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { SlidersHorizontal, ChevronDown, Filter } from 'lucide-react';
-import { TaskItem, FrigoData, FrigoItem, VisiteData } from './types/task';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { SlidersHorizontal, ChevronDown, Loader2, Snowflake } from 'lucide-react';
+import { AuthUser, TaskItem, FrigoData, VisiteData } from './types/task';
 import { INITIAL_TASKS, INITIAL_FRIGOS } from './data/mockData';
-import { 
-  CDZ_LIST, 
-  ALL_COLLABORATORS,
+import {
+  CDZ_LIST,
   EMAIL_TO_NAME,
-  CdzPermissions, 
-  DEFAULT_CDZ_PERMISSIONS, 
-  DEFAULT_MANAGERS, 
-  ManagerUser, 
-  CONFIDENTIEL_VISITE_EMAILS,
+  CdzPermissions,
+  DEFAULT_CDZ_PERMISSIONS,
+  DEFAULT_MANAGERS,
+  ManagerUser,
   isVisitesConfidentialAuthorized,
-  isModuleAllowed, 
-  getAuthorizedTeamEmails,
+  isModuleAllowed,
   isUserAuthorized,
   isRecordAuthorizedForCdz,
-  getCdzForSupervisor,
-  getSupervisorProfile,
-  SUPERVISOR_PROFILES,
-  SupervisorProfile
+  getCdzForSupervisor
 } from './data/cdzHierarchy';
+import {
+  fetchCurrentSession,
+  loginWithToken,
+  logoutSession
+} from './services/authService';
+import { normalizeFrigo, filterFrigos } from './utils/helpers';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { OverviewTab } from './components/OverviewTab';
@@ -32,9 +32,9 @@ import { LoginScreen } from './components/LoginScreen';
 import { TaskModal } from './components/TaskModal';
 import { AppSheetLinksModal } from './components/AppSheetLinksModal';
 import { PWAInstallModal } from './components/PWAInstallModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { exportTasksExcel, exportFrigosExcel } from './services/exportService';
 import { storageService } from './services/storageService';
-import { loadTasksFromStaticCsv, loadFrigosFromStaticCache } from './services/excelReaderService';
 import { useAppUpdate } from './hooks/useAppUpdate';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
 
@@ -60,7 +60,6 @@ function computeTaskFields(rawTasks: TaskItem[]): TaskItem[] {
       ? 'En retard'
       : 'En attente';
     const rawChef = t.chef ? t.chef.trim() : SANS_CHEF;
-    // Résolution automatique de la Zone CDZ officielle selon la table d'affectation
     const cdzMatch = getCdzForSupervisor(rawChef);
     const chef = cdzMatch ? cdzMatch.cdzName : rawChef;
     const superviseur = t.superviseur || (cdzMatch ? rawChef : t.demandeur || '');
@@ -82,52 +81,46 @@ function computeTaskFields(rawTasks: TaskItem[]): TaskItem[] {
   });
 }
 
-function normalizeFrigo(f: FrigoItem): FrigoItem {
-  const czRaw = String(f.chefZone || '').trim();
-  const czUpper = czRaw.toUpperCase();
-  let chefZone = czRaw;
-  if (czUpper.includes('BOUK') || czUpper.includes('TARAK')) {
-    chefZone = 'BOUKOTTAYA TAREK';
-  } else if (czUpper.includes('EZZAR')) {
-    chefZone = 'EZZAR SAMI';
-  } else if (czUpper.includes('DABEGHI') || czUpper.includes('DEBEGHI')) {
-    chefZone = 'DABEGHI LOTFI';
-  } else if (czUpper.includes('JOUINI')) {
-    chefZone = 'JOUINI MOHAMED';
-  } else if (czUpper.includes('HASNAOUI')) {
-    chefZone = 'MOURAD HASNAOUI';
-  } else if (czUpper.includes('SOUDANI')) {
-    chefZone = 'SOUDANI FAHMI';
-  } else if (czUpper.includes('CHOUCHENE')) {
-    chefZone = 'CHOUCHENE ABDELMAJID';
+async function parseJsonSafe(res: Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    return null;
   }
-  return {
-    ...f,
-    chefZone
-  };
 }
 
 export default function App() {
   const { hasUpdate, applyUpdate, dismissUpdate } = useAppUpdate();
 
-  // Mode actif : 'pOverview' (Tâches), 'pFrigos' (Frigos) ou 'pVisites' (Confidentiel 3 comptes)
-  // Prise en charge automatique des liens AppSheet (?view=tasks ou ?view=frigos)
+  // Vue initiale lue UNE SEULE FOIS au montage (?view=tasks | ?view=frigos | ?view=visites)
+  const initialRequestedViewRef = useRef<'pOverview' | 'pFrigos' | 'pVisites' | null>(null);
   const [activeTab, setActiveTab] = useState<'pOverview' | 'pFrigos' | 'pVisites'>(() => {
     if (typeof window !== 'undefined') {
       try {
         const params = new URLSearchParams(window.location.search);
         const view = (params.get('view') || params.get('tab') || '').toLowerCase();
-        const urlUser = (params.get('user') || params.get('login') || params.get('auth') || params.get('email') || storageService.loadAccessMode() || '').toLowerCase();
-        if (view.includes('visite') && isVisitesConfidentialAuthorized(urlUser)) {
-          return 'pVisites';
-        }
-        if (view.includes('frigo') || view === 'freezers') {
+        if (view.includes('visite')) {
+          initialRequestedViewRef.current = 'pVisites';
+        } else if (view.includes('frigo') || view === 'freezers') {
+          initialRequestedViewRef.current = 'pFrigos';
           return 'pFrigos';
+        } else if (view === 'tasks' || view === 'taches' || view === 'overview') {
+          initialRequestedViewRef.current = 'pOverview';
+          return 'pOverview';
         }
       } catch {}
     }
     return 'pOverview';
   });
+
+  // Authentification serveur (cookie HttpOnly + jeton signé ?token=...)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [isCheckingSession, setIsCheckingSession] = useState<boolean>(true);
+  const [initialLoginEmail, setInitialLoginEmail] = useState<string>('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // Mode d'accès actif (initialisé à l'email authentifié ; l'Admin peut prévisualiser un autre périmètre)
+  const [accessMode, setAccessMode] = useState<string>('');
 
   // Datasets
   const [tasks, setTasks] = useState<TaskItem[]>(() => computeTaskFields(INITIAL_TASKS));
@@ -135,140 +128,209 @@ export default function App() {
   const [visiteData, setVisiteData] = useState<VisiteData>({ visites: [], clients: [], maj: '' });
   const [isSyncingVisites, setIsSyncingVisites] = useState<boolean>(false);
 
-  // Mode d'accès : 'MANAGER' (tout voir) ou email d'un collaborateur
-  // Prise en charge automatique des liens magiques partagés (?user=... ou ?login=... ou ?auth=...)
-  const [accessMode, setAccessMode] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const urlUser = params.get('user') || params.get('login') || params.get('auth') || params.get('email');
-        if (urlUser) {
-          const clean = urlUser.trim().toLowerCase();
-          storageService.saveAccessMode(clean);
-          return clean;
-        }
-      } catch {}
-    }
-    return storageService.loadAccessMode() || '';
-  });
-  
-  // Liste des managers autorisés (Oubaiedallah, Rafik, Yosra...)
+  // Liste des managers et permissions par CDZ/collaborateur
   const [managersList, setManagersList] = useState<ManagerUser[]>(() => {
     return storageService.loadManagersList() || DEFAULT_MANAGERS;
   });
-
-  // Permissions par CDZ et collaborateurs (modules autorisés & équipe visible)
   const [cdzPermissions, setCdzPermissions] = useState<Record<string, CdzPermissions>>(() => {
     return storageService.loadCdzPermissions() || DEFAULT_CDZ_PERMISSIONS;
   });
 
   const [isAccessModalOpen, setIsAccessModalOpen] = useState<boolean>(false);
   const [isAppSheetLinksOpen, setIsAppSheetLinksOpen] = useState<boolean>(false);
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState<boolean>(false);
+  const [viewingTask, setViewingTask] = useState<TaskItem | null>(null);
+  const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
+  const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState<boolean>(false);
 
-  // Détection URL magique et vue en continu
+  const [lastMaj, setLastMaj] = useState<string>(() => {
+    return storageService.loadLastMaj() || '';
+  });
+  const [isSyncingDrive, setIsSyncingDrive] = useState<boolean>(false);
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const visitesAbortRef = useRef<AbortController | null>(null);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showSyncFeedback = useCallback((next: { type: 'success' | 'error'; message: string }, durationMs = 8000) => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    setSyncFeedback(next);
+    feedbackTimerRef.current = setTimeout(() => {
+      setSyncFeedback(null);
+      feedbackTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (refreshAbortRef.current) refreshAbortRef.current.abort();
+      if (visitesAbortRef.current) visitesAbortRef.current.abort();
+    };
+  }, []);
+
+  // Filtres Overview
+  const [filterChefs, setFilterChefs] = useState<string[]>([]);
+  const [filterSuperviseurs, setFilterSuperviseurs] = useState<string[]>([]);
+  const [filterCdrs, setFilterCdrs] = useState<string[]>([]);
+  const [filterTitres, setFilterTitres] = useState<string[]>([]);
+  const [filterEtats, setFilterEtats] = useState<string[]>([]);
+  const [filterDemandeurs, setFilterDemandeurs] = useState<string[]>([]);
+  const [filterFid, setFilterFid] = useState<string>('');
+  const [filterFrom, setFilterFrom] = useState<string>('');
+  const [filterTo, setFilterTo] = useState<string>('');
+  const [filterCaMin, setFilterCaMin] = useState<string>('');
+  const [filterCaMax, setFilterCaMax] = useState<string>('');
+  const [filterSearch, setFilterSearch] = useState<string>('');
+
+  // Filtres Frigos
+  const [zSerial, setZSerial] = useState<string>('');
+  const [zStatuts, setZStatuts] = useState<string[]>([]);
+  const [zAnnees, setZAnnees] = useState<string[]>([]);
+  const [zContrats, setZContrats] = useState<string[]>([]);
+  const [zReps, setZReps] = useState<string[]>([]);
+  const [zSups, setZSups] = useState<string[]>([]);
+  const [zChefs, setZChefs] = useState<string[]>([]);
+  const [zRisques, setZRisques] = useState<string[]>([]);
+  const [zActions, setZActions] = useState<string[]>([]);
+
+  // Filtres Visites Confidentielles
+  const [vDateFrom, setVDateFrom] = useState<string>('');
+  const [vDateTo, setVDateTo] = useState<string>('');
+  const [vChefs, setVChefs] = useState<string[]>([]);
+  const [vCdrs, setVCdrs] = useState<string[]>([]);
+  const [vReps, setVReps] = useState<string[]>([]);
+  const [vStatutsClient, setVStatutsClient] = useState<string[]>([]);
+  const [vClasses, setVClasses] = useState<string[]>([]);
+  const [vConformites, setVConformites] = useState<string[]>([]);
+  const [vVisiteurs, setVVisiteurs] = useState<string[]>([]);
+  const [vSearch, setVSearch] = useState<string>('');
+
+  const applyAuthenticatedUser = useCallback((user: AuthUser) => {
+    setAuthUser(user);
+    setAuthError(null);
+    const emailLower = user.email.trim().toLowerCase();
+    setAccessMode(emailLower);
+
+    // Appliquer ?view= une seule fois après authentification si autorisé
+    if (initialRequestedViewRef.current) {
+      const requested = initialRequestedViewRef.current;
+      initialRequestedViewRef.current = null;
+      if (requested === 'pVisites') {
+        if (user.canAccessVisites && isVisitesConfidentialAuthorized(emailLower)) {
+          setActiveTab('pVisites');
+        }
+      } else if (user.isAdmin || user.allowedModules.includes(requested)) {
+        setActiveTab(requested);
+      }
+    }
+  }, []);
+
+  // Vérification initiale de la session serveur (/api/auth/me ou ?token=...)
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrapSession() {
+      setIsCheckingSession(true);
       try {
         const params = new URLSearchParams(window.location.search);
+        const token = params.get('token');
         const urlUser = params.get('user') || params.get('login') || params.get('auth') || params.get('email');
-        if (urlUser) {
-          const clean = urlUser.trim().toLowerCase();
-          if (clean && clean !== accessMode) {
-            setAccessMode(clean);
-            storageService.saveAccessMode(clean);
+
+        // ?user= pré-remplit uniquement l'email de connexion (jamais d'auto-login)
+        if (urlUser && urlUser.trim()) {
+          setInitialLoginEmail(urlUser.trim().toLowerCase());
+        }
+
+        if (token && token.trim()) {
+          const result = await loginWithToken(token.trim());
+          // Retirer le token sensible de la barre d'adresse
+          try {
+            params.delete('token');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+          } catch {}
+
+          if (!cancelled) {
+            if (result.ok && result.user) {
+              applyAuthenticatedUser(result.user);
+              return;
+            }
+            setAuthError(result.error || "Le lien d'accès est invalide ou expiré. Veuillez vous connecter.");
           }
         }
-        const view = (params.get('view') || params.get('tab') || '').toLowerCase();
-        if (view.includes('visite') && isVisitesConfidentialAuthorized(accessMode) && activeTab !== 'pVisites') {
-          setActiveTab('pVisites');
-        } else if (view.includes('frigo') && activeTab !== 'pFrigos') {
-          setActiveTab('pFrigos');
-        } else if ((view === 'tasks' || view === 'taches' || view === 'overview') && activeTab !== 'pOverview') {
-          setActiveTab('pOverview');
-        }
-      } catch {}
-    }
-  }, [accessMode, activeTab]);
 
-  // Admin exclusif : yosra.dallegi@vilavi.tn (gère aussi l'alias yosra.dallgi@vilavi.tn)
-  const ADMIN_EMAILS = ['yosra.dallegi@vilavi.tn', 'yosra.dallgi@vilavi.tn'];
-  const isAdmin = ADMIN_EMAILS.includes((accessMode || '').toLowerCase());
-  // Export réservé à l'admin uniquement
+        const existingUser = await fetchCurrentSession();
+        if (!cancelled && existingUser) {
+          applyAuthenticatedUser(existingUser);
+        }
+      } catch {
+        // Reste sur LoginScreen
+      } finally {
+        if (!cancelled) {
+          setIsCheckingSession(false);
+        }
+      }
+    }
+
+    bootstrapSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyAuthenticatedUser]);
+
+  // L'Admin authentifié conserve son panneau Admin même lorsqu'il prévisualise un autre profil
+  const isAdmin = Boolean(authUser?.isAdmin);
   const canExport = isAdmin;
-  // Accès strictement confidentiel au module Visites Clients (Sofiene Gafsi, Oubaiedallah, Yosra Dallegi uniquement)
+
+  // Accès au module Visites Clients selon le périmètre affiché (strictement les 3 comptes confidentiels)
   const canAccessVisites = useMemo(() => isVisitesConfidentialAuthorized(accessMode), [accessMode]);
 
-  // Est-ce un accès à 360° total (sans restriction de données) ?
+  const managerEmails = useMemo(
+    () => (managersList || []).map((m) => m?.email).filter(Boolean) as string[],
+    [managersList]
+  );
+
   const isGlobalUser = useMemo(() => {
     if (!accessMode) return false;
-    if (accessMode === 'MANAGER') return true;
     const em = accessMode.trim().toLowerCase();
-    if (ADMIN_EMAILS.includes(em)) return true;
-
     const perm = cdzPermissions[em];
     if (perm && perm.isGlobalManager !== undefined) {
       return perm.isGlobalManager === true;
     }
-
     return (managersList || []).some((m) => m?.email && m.email.toLowerCase() === em);
   }, [accessMode, cdzPermissions, managersList]);
 
-  const isManager = useMemo(() => {
-    return isGlobalUser;
-  }, [isGlobalUser]);
+  const isManager = isGlobalUser || (isAdmin && accessMode.toLowerCase() === authUser?.email.toLowerCase());
 
-  const isCdz = useMemo(() => {
-    return CDZ_LIST.some((c) => c?.email && c.email.toLowerCase() === (accessMode || '').toLowerCase());
-  }, [accessMode]);
+  const isAuthorized = useMemo(() => {
+    if (!authUser || !accessMode) return false;
+    return isUserAuthorized(accessMode, managersList, cdzPermissions);
+  }, [authUser, accessMode, managersList, cdzPermissions]);
 
-  const supervisorProfile = useMemo(() => {
-    return getSupervisorProfile(accessMode || '');
-  }, [accessMode]);
-
-  const isSupervisor = useMemo(() => {
-    return Boolean(supervisorProfile);
-  }, [supervisorProfile]);
-
-  const isCollab = useMemo(() => {
-    const em = (accessMode || '').trim().toLowerCase();
-    return ALL_COLLABORATORS.some((c) => c?.email && c.email.toLowerCase() === em);
-  }, [accessMode]);
-
-  const isCustomUser = useMemo(() => {
-    const em = (accessMode || '').trim().toLowerCase();
-    return Boolean(em && cdzPermissions && cdzPermissions[em]);
-  }, [accessMode, cdzPermissions]);
-
-  // Zéro blocage injustifié : tout collaborateur, manager ou utilisateur avec email valide est autorisé
-  const isAuthorized = Boolean(
-    accessMode &&
-    (isManager || isCdz || isSupervisor || isCollab || isCustomUser || accessMode.includes('@') || accessMode === 'MANAGER')
-  );
-
-  const handleSaveCdzPermissions = (updated: Record<string, CdzPermissions>) => {
+  const handleSaveCdzPermissions = async (updated: Record<string, CdzPermissions>): Promise<boolean> => {
     setCdzPermissions(updated);
-    storageService.saveCdzPermissions(updated);
+    return await storageService.saveCdzPermissions(updated);
   };
 
-  const handleSaveManagersList = (updated: ManagerUser[]) => {
+  const handleSaveManagersList = async (updated: ManagerUser[]): Promise<boolean> => {
     setManagersList(updated);
-    storageService.saveManagersList(updated);
+    return await storageService.saveManagersList(updated);
   };
 
   const handleAccessModeChange = (mode: string) => {
-    setAccessMode(mode);
-    storageService.saveAccessMode(mode);
-    const modeLower = (mode || '').toLowerCase();
-    const perm = cdzPermissions[modeLower] || DEFAULT_CDZ_PERMISSIONS[modeLower];
+    const cleanMode = (mode || '').trim().toLowerCase();
+    setAccessMode(cleanMode);
+    const perm = cdzPermissions[cleanMode] || DEFAULT_CDZ_PERMISSIONS[cleanMode];
     const isGlobal =
-      mode === 'MANAGER' ||
-      ADMIN_EMAILS.includes(modeLower) ||
       (perm && perm.isGlobalManager !== undefined
         ? perm.isGlobalManager === true
-        : (managersList || []).some((m) => m?.email && m.email.toLowerCase() === modeLower));
+        : (managersList || []).some((m) => m?.email && m.email.toLowerCase() === cleanMode));
 
     if (!isGlobal) {
-      const cdz = CDZ_LIST.find((c) => c?.email && c.email.toLowerCase() === modeLower);
+      const cdz = CDZ_LIST.find((c) => c?.email && c.email.toLowerCase() === cleanMode);
       if (cdz) {
         setFilterChefs([cdz.name.trim().toUpperCase()]);
         setZChefs([]);
@@ -287,17 +349,37 @@ export default function App() {
     }
   };
 
-  const [lastMaj, setLastMaj] = useState<string>(() => {
-    return storageService.loadLastMaj() || '20/10/2026 18:15';
-  });
+  const handleLogout = useCallback(async () => {
+    if (refreshAbortRef.current) refreshAbortRef.current.abort();
+    if (visitesAbortRef.current) visitesAbortRef.current.abort();
+    await logoutSession();
+    await storageService.clearAll();
+    setAuthUser(null);
+    setAccessMode('');
+    setAuthError(null);
+    setTasks(computeTaskFields(INITIAL_TASKS));
+    setFrigoData(INITIAL_FRIGOS);
+    setVisiteData({ visites: [], clients: [], maj: '' });
+    setLastMaj('');
+    setSyncFeedback(null);
+    setIsAccessModalOpen(false);
+    setIsAppSheetLinksOpen(false);
+    setIsInstallModalOpen(false);
+    setIsTaskModalOpen(false);
+    setViewingTask(null);
+    setActiveTab('pOverview');
+  }, []);
 
-  // Synchronisation des permissions CDZ et des Managers depuis le serveur
+  // Synchronisation des permissions CDZ et des Managers depuis le serveur (uniquement si authentifié)
   useEffect(() => {
+    if (!authUser) return;
+    let cancelled = false;
+
     storageService.fetchCdzPermissions().then((perms) => {
-      if (perms) setCdzPermissions(perms);
+      if (!cancelled && perms) setCdzPermissions(perms);
     });
     storageService.fetchManagersList().then((mgrs) => {
-      if (mgrs) {
+      if (!cancelled && mgrs) {
         const merged = [...mgrs];
         DEFAULT_MANAGERS.forEach((dm) => {
           if (!merged.some((m) => m?.email && m.email.toLowerCase() === dm.email.toLowerCase())) {
@@ -307,38 +389,48 @@ export default function App() {
         setManagersList(merged);
       }
     });
-  }, []);
 
-  // Garde-fou automatique : si un utilisateur a des vues restreintes ou n'est pas autorisé sur pVisites
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
+
+  // Garde-fou automatique : si un utilisateur n'est pas autorisé sur l'onglet actif
   useEffect(() => {
+    if (!authUser || !accessMode) return;
     if (activeTab === 'pVisites' && !canAccessVisites) {
       setActiveTab('pOverview');
       return;
     }
-    if (!isAdmin && accessMode) {
+    if (!isAdmin) {
       const em = accessMode.trim().toLowerCase();
-      const perms = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
-      if (perms && Array.isArray(perms.allowedModules) && perms.allowedModules.length > 0) {
-        if (!perms.allowedModules.includes(activeTab as any) && !(activeTab === 'pVisites' && canAccessVisites)) {
-          setActiveTab((perms.allowedModules[0] as any) || 'pOverview');
-        }
+      if (!isModuleAllowed(activeTab, em, cdzPermissions, managerEmails)) {
+        const perms = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
+        setActiveTab(perms?.allowedModules?.[0] || 'pOverview');
       }
     }
-  }, [accessMode, isAdmin, cdzPermissions, activeTab, canAccessVisites]);
+  }, [authUser, accessMode, isAdmin, cdzPermissions, managerEmails, activeTab, canAccessVisites]);
 
-  // Fonction de synchronisation confidentielle des Visites Clients (uniquement pour les 3 comptes autorisés)
-  const syncVisitesFromServer = async (userEmail: string, showFeedback = false) => {
-    if (!isVisitesConfidentialAuthorized(userEmail)) return;
-    const cleanEmail = userEmail.trim().toLowerCase();
+  // Synchronisation confidentielle des Visites Clients
+  const syncVisitesFromServer = useCallback(async (showFeedback = false) => {
+    if (!authUser || !isVisitesConfidentialAuthorized(accessMode)) return;
+
+    if (visitesAbortRef.current) {
+      visitesAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    visitesAbortRef.current = controller;
+
     setIsSyncingVisites(true);
     try {
       const forceParam = showFeedback ? '&force=1' : '';
-      const res = await fetch(`/api/sync-drive?type=visites&userEmail=${encodeURIComponent(cleanEmail)}${forceParam}&_t=${Date.now()}`, {
-        headers: { 'x-user-email': cleanEmail }
+      const res = await fetch(`/api/sync-drive?type=visites${forceParam}&_t=${Date.now()}`, {
+        credentials: 'include',
+        signal: controller.signal
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Erreur synchronisation Visites Clients.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || `Erreur serveur (${res.status}) lors de la synchronisation Visites Clients.`);
       }
       const nextVisData: VisiteData = {
         visites: data.visites || [],
@@ -350,25 +442,26 @@ export default function App() {
       setVisiteData(nextVisData);
       await storageService.saveVisitesData(nextVisData);
       if (showFeedback) {
-        setSyncFeedback({
+        showSyncFeedback({
           type: 'success',
-          message: `Visites synchronisées : ${(nextVisData.visites.length).toLocaleString('fr-FR')} visites rapprochées avec ${(nextVisData.clients.length).toLocaleString('fr-FR')} clients Base.`
+          message: `Visites synchronisées : ${nextVisData.visites.length.toLocaleString('fr-FR')} visites rapprochées avec ${nextVisData.clients.length.toLocaleString('fr-FR')} clients Base.`
         });
-        setTimeout(() => setSyncFeedback(null), 8000);
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       if (showFeedback) {
-        setSyncFeedback({ type: 'error', message: err.message });
-        setTimeout(() => setSyncFeedback(null), 8000);
+        showSyncFeedback({ type: 'error', message: err?.message || 'Erreur synchronisation Visites Clients.' });
       }
     } finally {
+      if (visitesAbortRef.current === controller) {
+        visitesAbortRef.current = null;
+      }
       setIsSyncingVisites(false);
     }
-  };
+  }, [authUser, accessMode, showSyncFeedback]);
 
-  // Chargement des données confidentielles Visites Clients uniquement si l'utilisateur fait partie des 3 autorisés
   useEffect(() => {
-    if (!canAccessVisites) {
+    if (!authUser || !canAccessVisites) {
       setVisiteData({ visites: [], clients: [], maj: '' });
       storageService.clearVisitesData();
       return;
@@ -379,73 +472,70 @@ export default function App() {
         setVisiteData(cached);
       }
     });
-    syncVisitesFromServer(accessMode, false);
+    syncVisitesFromServer(false);
     return () => {
       cancelled = true;
+      if (visitesAbortRef.current) {
+        visitesAbortRef.current.abort();
+      }
     };
-  }, [canAccessVisites, accessMode]);
+  }, [authUser, canAccessVisites, syncVisitesFromServer]);
 
-  // Chargement exhaustif des données : IndexedDB + Serveur / Cache statique (10 000+ tâches et 7 100+ frigos)
+  // Chargement des données : IndexedDB + /api/sync-drive uniquement (aucun CSV/XLSX statique parallèle)
   useEffect(() => {
+    if (!authUser) return;
+
+    let cancelled = false;
+    let syncInterval: ReturnType<typeof setInterval> | null = null;
+    let visibilityHandler: (() => void) | null = null;
+    let currentSyncAbort: AbortController | null = null;
+
     async function loadSavedData() {
       try {
-        let loadedTasksCount = 0;
-        let loadedFrigosCount = 0;
+        const [savedTasks, savedFrigos] = await Promise.all([
+          storageService.loadTasks(),
+          storageService.loadFrigos()
+        ]);
 
-        // 1. Charger depuis le cache local IndexedDB
-        const savedTasks = await storageService.loadTasks();
-        if (savedTasks && savedTasks.length > 20) {
+        if (!cancelled && savedTasks && savedTasks.length > 0) {
           setTasks(computeTaskFields(savedTasks));
-          loadedTasksCount = savedTasks.length;
         }
 
-        const savedFrigos = await storageService.loadFrigos();
-        if (savedFrigos && savedFrigos.frigos && savedFrigos.frigos.length > 20) {
-          const normData = { ...savedFrigos, frigos: savedFrigos.frigos.map(normalizeFrigo) };
-          setFrigoData(normData);
-          loadedFrigosCount = normData.frigos.length;
+        if (!cancelled && savedFrigos && savedFrigos.frigos && savedFrigos.frigos.length > 0) {
+          setFrigoData({ ...savedFrigos, frigos: savedFrigos.frigos.map(normalizeFrigo) });
         }
 
         const maj = storageService.loadLastMaj();
-        if (maj) setLastMaj(maj);
-
-        // 2. Si le cache local est insuffisant, charger immédiatement les fichiers statiques pré-embarqués
-        if (loadedTasksCount < 100) {
-          loadTasksFromStaticCsv().then((staticTasks) => {
-            if (staticTasks && staticTasks.length > 0) {
-              const computed = computeTaskFields(staticTasks);
-              setTasks(computed);
-              storageService.saveTasks(computed);
-            }
-          });
-        }
-        if (loadedFrigosCount < 20) {
-          loadFrigosFromStaticCache().then((cachedFrz) => {
-            if (cachedFrz && cachedFrz.frigos && cachedFrz.frigos.length > 0) {
-              const normData = { ...cachedFrz, frigos: cachedFrz.frigos.map(normalizeFrigo) };
-              setFrigoData(normData);
-              storageService.saveFrigos(normData);
-            }
-          });
-        }
-
-        // 3. Synchronisation automatique en arrière-plan depuis le serveur
-        const overviewEndpoint = '/api/sync-drive?type=overview';
+        if (!cancelled && maj) setLastMaj(maj);
 
         let lastSyncTime = Date.now();
 
         const runAutoSync = (force = false) => {
-          // Évite de consommer des ressources si l'onglet est masqué ou minimisé
+          if (cancelled) return;
           if (!force && typeof document !== 'undefined' && document.hidden) {
             return;
           }
 
+          if (currentSyncAbort) {
+            currentSyncAbort.abort();
+          }
+          const controller = new AbortController();
+          currentSyncAbort = controller;
           lastSyncTime = Date.now();
 
-          fetch(`${overviewEndpoint}&_t=${Date.now()}`)
-            .then((res) => res.json())
+          fetch(`/api/sync-drive?type=overview&_t=${Date.now()}`, {
+            credentials: 'include',
+            signal: controller.signal
+          })
+            .then(async (res) => {
+              const data = await parseJsonSafe(res);
+              if (!res.ok || !data?.success) {
+                throw new Error(data?.error || `Erreur sync overview (${res.status})`);
+              }
+              return data;
+            })
             .then((data) => {
-              if (data.success && data.tasks && data.tasks.length > 0) {
+              if (!cancelled && data.tasks && data.tasks.length > 0) {
                 const computed = computeTaskFields(data.tasks);
                 setTasks(computed);
                 storageService.saveTasks(computed);
@@ -455,27 +545,40 @@ export default function App() {
                 }
               }
             })
-            .catch((e) => console.warn('Auto-sync tasks error:', e));
+            .catch((e) => {
+              if (e?.name !== 'AbortError') {
+                console.warn('Auto-sync tasks error:', e);
+              }
+            });
 
-          fetch(`/api/sync-drive?type=frigos&_t=${Date.now()}`)
-            .then((res) => res.json())
+          fetch(`/api/sync-drive?type=frigos&_t=${Date.now()}`, {
+            credentials: 'include',
+            signal: controller.signal
+          })
+            .then(async (res) => {
+              const data = await parseJsonSafe(res);
+              if (!res.ok || !data?.success) {
+                throw new Error(data?.error || `Erreur sync frigos (${res.status})`);
+              }
+              return data;
+            })
             .then((data) => {
-              if (data.success && data.frigos && data.frigos.length > 0) {
+              if (!cancelled && data.frigos && data.frigos.length > 0) {
                 const normData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
                 setFrigoData(normData);
                 storageService.saveFrigos(normData);
               }
             })
-            .catch((e) => console.warn('Auto-sync frigos error:', e));
+            .catch((e) => {
+              if (e?.name !== 'AbortError') {
+                console.warn('Auto-sync frigos error:', e);
+              }
+            });
         };
 
-        // Exécution immédiate au démarrage
         runAutoSync(true);
-
-        // Rafraîchissement automatique toutes les 5 minutes (uniquement si l'onglet est actif)
         syncInterval = setInterval(() => runAutoSync(false), 5 * 60 * 1000);
 
-        // Quand l'utilisateur revient sur l'onglet après plus de 5 minutes d'absence, synchronisation instantanée
         visibilityHandler = () => {
           if (!document.hidden && Date.now() - lastSyncTime > 5 * 60 * 1000) {
             runAutoSync(true);
@@ -486,98 +589,65 @@ export default function App() {
         console.warn('Erreur chargement données:', e);
       }
     }
-    let syncInterval: any;
-    let visibilityHandler: any;
+
     loadSavedData();
 
     return () => {
+      cancelled = true;
       if (syncInterval) clearInterval(syncInterval);
       if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
+      if (currentSyncAbort) currentSyncAbort.abort();
     };
-  }, []);
-
-  // Modals state
-  const [isTaskModalOpen, setIsTaskModalOpen] = useState<boolean>(false);
-  const [viewingTask, setViewingTask] = useState<TaskItem | null>(null);
-  const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
-  const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState<boolean>(false);
+  }, [authUser]);
 
   // ==========================================
   // ISOLATION DES DONNÉES PAR ACCÈS (SCOPED DATA)
   // ==========================================
-  const managerEmails = useMemo(() => (managersList || []).map((m) => m?.email).filter(Boolean) as string[], [managersList]);
-
-  // Tâches autorisées pour l'utilisateur connecté (Admin & Managers = 100% des tâches)
   const scopedTasks = useMemo(() => {
-    if (isManager || isAdmin) return tasks;
-    return tasks.filter((t) => isRecordAuthorizedForCdz({
-      chefZone: t.chef,
-      superviseur: t.superviseur || t.demandeur,
-      demandeur: t.demandeur,
-      realisePar: t.realisePar,
-      repr: t.repr,
-      codeClient: t.code
-    }, accessMode, cdzPermissions, managerEmails));
-  }, [tasks, isManager, isAdmin, accessMode, cdzPermissions, managerEmails]);
+    if (isManager) return tasks;
+    return tasks.filter((t) =>
+      isRecordAuthorizedForCdz(
+        {
+          chefZone: t.chef,
+          superviseur: t.superviseur || t.demandeur,
+          demandeur: t.demandeur,
+          realisePar: t.realisePar,
+          repr: t.repr,
+          codeClient: t.code
+        },
+        accessMode,
+        cdzPermissions,
+        managerEmails
+      )
+    );
+  }, [tasks, isManager, accessMode, cdzPermissions, managerEmails]);
 
-  // Frigos autorisés pour l'utilisateur connecté
   const scopedFrigos = useMemo(() => {
-    if (isManager || isAdmin) return frigoData.frigos;
-    return frigoData.frigos.filter((f) => isRecordAuthorizedForCdz({
-      chefZone: f.chefZone,
-      superviseur: f.superviseur,
-      emailCdz: f.emailCdz,
-      emailSup: f.emailSup,
-      repr: f.nomRep || f.codeRep,
-      codeClient: f.codeClient
-    }, accessMode, cdzPermissions, managerEmails));
-  }, [frigoData.frigos, isManager, isAdmin, accessMode, cdzPermissions, managerEmails]);
+    if (isManager) return frigoData.frigos;
+    return frigoData.frigos.filter((f) =>
+      isRecordAuthorizedForCdz(
+        {
+          chefZone: f.chefZone,
+          superviseur: f.superviseur,
+          emailCdz: f.emailCdz,
+          emailSup: f.emailSup,
+          repr: f.nomRep || f.codeRep,
+          codeClient: f.codeClient
+        },
+        accessMode,
+        cdzPermissions,
+        managerEmails
+      )
+    );
+  }, [frigoData.frigos, isManager, accessMode, cdzPermissions, managerEmails]);
 
-  const scopedFrigoData = useMemo(() => ({
-    ...frigoData,
-    frigos: scopedFrigos
-  }), [frigoData, scopedFrigos]);
-
-  // ==========================================
-  // ÉTATS DES FILTRES À CHOIX MULTIPLES
-  // ==========================================
-
-  // Overview Filters (Multi-select)
-  const [filterChefs, setFilterChefs] = useState<string[]>([]);
-  const [filterSuperviseurs, setFilterSuperviseurs] = useState<string[]>([]);
-  const [filterCdrs, setFilterCdrs] = useState<string[]>([]);
-  const [filterTitres, setFilterTitres] = useState<string[]>([]);
-  const [filterEtats, setFilterEtats] = useState<string[]>([]);
-  const [filterDemandeurs, setFilterDemandeurs] = useState<string[]>([]);
-  const [filterFid, setFilterFid] = useState<string>('');
-  const [filterFrom, setFilterFrom] = useState<string>('');
-  const [filterTo, setFilterTo] = useState<string>('');
-  const [filterCaMin, setFilterCaMin] = useState<string>('');
-  const [filterCaMax, setFilterCaMax] = useState<string>('');
-  const [filterSearch, setFilterSearch] = useState<string>('');
-
-  // Frigos Filters (Multi-select)
-  const [zSerial, setZSerial] = useState<string>('');
-  const [zStatuts, setZStatuts] = useState<string[]>([]);
-  const [zAnnees, setZAnnees] = useState<string[]>([]);
-  const [zContrats, setZContrats] = useState<string[]>([]);
-  const [zReps, setZReps] = useState<string[]>([]);
-  const [zSups, setZSups] = useState<string[]>([]);
-  const [zChefs, setZChefs] = useState<string[]>([]);
-  const [zRisques, setZRisques] = useState<string[]>([]);
-  const [zActions, setZActions] = useState<string[]>([]);
-
-  // Visites Confidentielles Filters (Rapprochement Base Client)
-  const [vDateFrom, setVDateFrom] = useState<string>('');
-  const [vDateTo, setVDateTo] = useState<string>('');
-  const [vChefs, setVChefs] = useState<string[]>([]);
-  const [vCdrs, setVCdrs] = useState<string[]>([]);
-  const [vReps, setVReps] = useState<string[]>([]);
-  const [vStatutsClient, setVStatutsClient] = useState<string[]>([]);
-  const [vClasses, setVClasses] = useState<string[]>([]);
-  const [vConformites, setVConformites] = useState<string[]>([]);
-  const [vVisiteurs, setVVisiteurs] = useState<string[]>([]);
-  const [vSearch, setVSearch] = useState<string>('');
+  const scopedFrigoData = useMemo(
+    () => ({
+      ...frigoData,
+      frigos: scopedFrigos
+    }),
+    [frigoData, scopedFrigos]
+  );
 
   // Unique options for Overview filters
   const uniqueChefs = useMemo(() => {
@@ -605,20 +675,23 @@ export default function App() {
   }, [scopedTasks]);
 
   // Unique options for Frigos
-  const uniqueFrzProp = (key: keyof typeof frigoData.frigos[0]) => {
-    return Array.from(
-      new Set(scopedFrigos.map((f) => String(f[key] || '').trim()).filter(Boolean))
-    ).sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
-  };
+  const uniqueFrzProp = useCallback(
+    (key: keyof FrigoData['frigos'][0]) => {
+      return Array.from(
+        new Set(scopedFrigos.map((f) => String(f[key] || '').trim()).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
+    },
+    [scopedFrigos]
+  );
 
-  const uniqueFrzStatuts = useMemo(() => uniqueFrzProp('statutFrz'), [scopedFrigos]);
-  const uniqueFrzAnnees = useMemo(() => uniqueFrzProp('annee'), [scopedFrigos]);
-  const uniqueFrzContrats = useMemo(() => uniqueFrzProp('contrat'), [scopedFrigos]);
-  const uniqueFrzReps = useMemo(() => uniqueFrzProp('nomRep'), [scopedFrigos]);
-  const uniqueFrzSups = useMemo(() => uniqueFrzProp('superviseur'), [scopedFrigos]);
-  const uniqueFrzChefs = useMemo(() => uniqueFrzProp('chefZone'), [scopedFrigos]);
-  const uniqueFrzRisques = useMemo(() => uniqueFrzProp('risque'), [scopedFrigos]);
-  const uniqueFrzActions = useMemo(() => uniqueFrzProp('actions'), [scopedFrigos]);
+  const uniqueFrzStatuts = useMemo(() => uniqueFrzProp('statutFrz'), [uniqueFrzProp]);
+  const uniqueFrzAnnees = useMemo(() => uniqueFrzProp('annee'), [uniqueFrzProp]);
+  const uniqueFrzContrats = useMemo(() => uniqueFrzProp('contrat'), [uniqueFrzProp]);
+  const uniqueFrzReps = useMemo(() => uniqueFrzProp('nomRep'), [uniqueFrzProp]);
+  const uniqueFrzSups = useMemo(() => uniqueFrzProp('superviseur'), [uniqueFrzProp]);
+  const uniqueFrzChefs = useMemo(() => uniqueFrzProp('chefZone'), [uniqueFrzProp]);
+  const uniqueFrzRisques = useMemo(() => uniqueFrzProp('risque'), [uniqueFrzProp]);
+  const uniqueFrzActions = useMemo(() => uniqueFrzProp('actions'), [uniqueFrzProp]);
 
   // Unique options for Visites Confidentielles
   const uniqueVisChefs = useMemo(() => {
@@ -658,7 +731,7 @@ export default function App() {
 
   // Reset Filters Handlers
   const handleResetOverview = () => {
-    if (isManager || isAdmin) {
+    if (isManager) {
       setFilterChefs([]);
     } else {
       const cdz = CDZ_LIST.find((c) => c?.email && c.email.toLowerCase() === (accessMode || '').toLowerCase());
@@ -702,7 +775,7 @@ export default function App() {
     setVSearch('');
   };
 
-  // Filtered Tasks (supporte 10 000+ tâches sans les tronquer)
+  // Filtered Tasks
   const filteredTasks = useMemo(() => {
     const q = filterSearch.trim().toLowerCase();
     const filtreClient = filterCaMin !== '' || filterCaMax !== '' || filterFid !== '';
@@ -753,7 +826,6 @@ export default function App() {
     filterSearch
   ]);
 
-  // Active filters count badge
   const activeFiltersCount = useMemo(() => {
     let count = 0;
     if (activeTab === 'pOverview') {
@@ -793,52 +865,50 @@ export default function App() {
     vDateFrom, vDateTo, vSearch, vChefs, vCdrs, vReps, vStatutsClient, vClasses, vConformites, vVisiteurs
   ]);
 
-  // Consultation modal handler
   const handleConsultTask = (task: TaskItem) => {
     setViewingTask(task);
     setIsTaskModalOpen(true);
   };
 
-  const [isSyncingDrive, setIsSyncingDrive] = useState<boolean>(false);
-  const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-
-  const updateLastMaj = () => {
-    const now = new Date();
-    const z = (n: number) => ('0' + n).slice(-2);
-    const dateStr = `${z(now.getDate())}/${z(now.getMonth() + 1)}/${now.getFullYear()} ${z(now.getHours())}:${z(now.getMinutes())}`;
-    setLastMaj(dateStr);
-    storageService.saveLastMaj(dateStr);
-  };
-
   const handleRefresh = async () => {
     if (activeTab === 'pVisites' && canAccessVisites) {
-      await syncVisitesFromServer(accessMode, true);
+      await syncVisitesFromServer(true);
       return;
     }
+
+    if (refreshAbortRef.current) {
+      refreshAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+
     setIsSyncingDrive(true);
     setSyncFeedback(null);
     try {
-      let endpoint = '/api/sync-drive?type=frigos';
+      let endpoint = '/api/sync-drive?type=frigos&force=1';
 
       if (activeTab === 'pOverview') {
         const storedTasksId = storageService.loadTasksFileId();
         endpoint = storedTasksId
-          ? `/api/sync-drive?type=overview&tasksFileId=${encodeURIComponent(storedTasksId)}`
-          : '/api/sync-drive?type=overview';
+          ? `/api/sync-drive?type=overview&force=1&tasksFileId=${encodeURIComponent(storedTasksId)}`
+          : '/api/sync-drive?type=overview&force=1';
       }
 
-      const res = await fetch(`${endpoint}${endpoint.includes('?') ? '&' : '?'}_t=${Date.now()}`);
-      const data = await res.json();
+      const res = await fetch(`${endpoint}&_t=${Date.now()}`, {
+        credentials: 'include',
+        signal: controller.signal
+      });
+      const data = await parseJsonSafe(res);
 
-      if (!data.success) {
-        throw new Error(data.error || 'Erreur lors de la lecture des données.');
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || `Erreur lors de la lecture des données (${res.status}).`);
       }
 
       if (data.type === 'tasks' && data.tasks) {
         const computed = computeTaskFields(data.tasks);
         setTasks(computed);
         await storageService.saveTasks(computed);
-        setSyncFeedback({
+        showSyncFeedback({
           type: 'success',
           message: `Synchronisation réussie : ${data.tasks.length.toLocaleString('fr-FR')} tâches chargées.`
         });
@@ -846,7 +916,7 @@ export default function App() {
         const newFrzData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
         setFrigoData(newFrzData);
         await storageService.saveFrigos(newFrzData);
-        setSyncFeedback({
+        showSyncFeedback({
           type: 'success',
           message: `Synchronisation réussie : ${data.frigos.length.toLocaleString('fr-FR')} frigos chargés.`
         });
@@ -856,79 +926,77 @@ export default function App() {
         setLastMaj(data.maj);
         storageService.saveLastMaj(data.maj);
       }
-
-      setTimeout(() => setSyncFeedback(null), 8000);
     } catch (err: any) {
-      updateLastMaj();
-      setSyncFeedback({
-        type: 'error',
-        message: `Mise à jour : ${err.message}`
-      });
-      setTimeout(() => setSyncFeedback(null), 10000);
+      if (err?.name === 'AbortError') return;
+      showSyncFeedback(
+        {
+          type: 'error',
+          message: `Échec de synchronisation : ${err?.message || 'Serveur inaccessible.'}`
+        },
+        10000
+      );
     } finally {
+      if (refreshAbortRef.current === controller) {
+        refreshAbortRef.current = null;
+      }
       setIsSyncingDrive(false);
     }
   };
 
-  // Export handler
   const handleExport = () => {
     if (activeTab === 'pOverview') {
       exportTasksExcel(filteredTasks);
     } else if (activeTab === 'pFrigos') {
-      const q = zSerial.trim().toLowerCase();
-      const filtered = scopedFrigos.filter((f) => {
-        if (q && !String(f.serial).toLowerCase().includes(q)) return false;
-        if (zStatuts.length > 0 && !zStatuts.includes(f.statutFrz)) return false;
-        if (zAnnees.length > 0 && !zAnnees.includes(f.annee)) return false;
-        if (zContrats.length > 0 && !zContrats.includes(f.contrat)) return false;
-        if (zReps.length > 0 && !zReps.includes(f.nomRep)) return false;
-        if (zSups.length > 0 && !zSups.includes(f.superviseur)) return false;
-        if (zChefs.length > 0 && !zChefs.includes(f.chefZone)) return false;
-        if (zRisques.length > 0 && !zRisques.includes(f.risque)) return false;
-        if (zActions.length > 0 && !zActions.includes(f.actions)) return false;
-        return true;
+      const filtered = filterFrigos(scopedFrigos, {
+        zSerial,
+        zStatuts,
+        zAnnees,
+        zContrats,
+        zReps,
+        zSups,
+        zChefs,
+        zRisques,
+        zActions
       });
       exportFrigosExcel(filtered);
     }
   };
 
-  // --- ÉCRAN DE LOGIN : si aucun email saisi ---
-  const handleLogin = (email: string) => {
-    handleAccessModeChange(email);
-  };
+  // --- ÉCRAN DE CHARGEMENT DE SESSION ---
+  if (isCheckingSession) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 flex items-center justify-center p-4">
+        <div className="bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-8 text-center shadow-2xl space-y-4 max-w-xs w-full">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-600 to-sky-400 text-white shadow-lg mx-auto">
+            <Snowflake className="w-7 h-7" />
+          </div>
+          <div className="flex items-center justify-center gap-2 text-white text-sm font-semibold">
+            <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
+            <span>Vérification de la session...</span>
+          </div>
+          <p className="text-xs text-blue-200/70">Eskiflow · Vilavi</p>
+        </div>
+      </div>
+    );
+  }
 
-  const checkIsKnownEmail = (email: string): boolean => {
-    const lower = (email || '').toLowerCase().trim();
-    if (!lower) return false;
-    if (ADMIN_EMAILS.includes(lower)) return true;
-    if (CONFIDENTIEL_VISITE_EMAILS.includes(lower)) return true;
-    if ((managersList || []).some((m) => m?.email && m.email.toLowerCase() === lower)) return true;
-    if (CDZ_LIST.some((c) => c?.email && c.email.toLowerCase() === lower)) return true;
-    if (SUPERVISOR_PROFILES.some((s) => s.email.toLowerCase() === lower)) return true;
-    if (cdzPermissions && cdzPermissions[lower]) return true;
-    if (ALL_COLLABORATORS.some((c) => c?.email && c.email.toLowerCase() === lower)) return true;
-    return lower.includes('@');
-  };
-
-  if (!accessMode) {
+  // --- ÉCRAN DE CONNEXION ---
+  if (!authUser) {
     return (
       <LoginScreen
-        onLoginSuccess={handleLogin}
-        checkIsKnownEmail={checkIsKnownEmail}
+        onLoginSuccess={applyAuthenticatedUser}
+        initialEmail={initialLoginEmail}
+        initialError={authError}
       />
     );
   }
 
-  // --- ACCÈS REFUSÉ (très rare, seulement si format invalide) ---
+  // --- ACCÈS REFUSÉ ---
   if (!isAuthorized) {
     return (
       <AccessDeniedScreen
         currentEmail={accessMode}
-        onSwitchEmail={() => {
-          storageService.saveAccessMode('');
-          setAccessMode('');
-        }}
-        managersList={managersList}
+        onBackToLogin={handleLogout}
       />
     );
   }
@@ -1047,39 +1115,34 @@ export default function App() {
           onAccessModeChange={handleAccessModeChange}
           managersList={managersList}
           canAccessVisites={canAccessVisites}
-          allowedModules={
-            (() => {
-              if (isAdmin) return undefined;
-              const em = (accessMode || '').trim().toLowerCase();
-              const perm = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
-              if (perm && Array.isArray(perm.allowedModules)) {
-                return perm.allowedModules;
-              }
-              if (isGlobalUser) return undefined;
-              return ['pOverview', 'pFrigos'];
-            })()
-          }
+          allowedModules={(() => {
+            const em = (accessMode || '').trim().toLowerCase();
+            if (isAdmin && em === authUser.email.toLowerCase()) return undefined;
+            const perm = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
+            if (perm && Array.isArray(perm.allowedModules)) {
+              return perm.allowedModules;
+            }
+            if (isGlobalUser) return undefined;
+            return ['pOverview', 'pFrigos'];
+          })()}
           lastMaj={lastMaj}
           onRefresh={handleRefresh}
           onExport={handleExport}
-          onOpenInstallModal={isAdmin ? () => setIsInstallModalOpen(true) : undefined}
+          onOpenInstallModal={() => setIsInstallModalOpen(true)}
           onOpenAccessControl={isAdmin ? () => setIsAccessModalOpen(true) : undefined}
           onOpenAppSheetLinks={isAdmin ? () => setIsAppSheetLinksOpen(true) : undefined}
-          isAutonome={true}
           isRefreshing={isSyncingDrive || isSyncingVisites}
           hasUpdate={hasUpdate}
           onApplyUpdate={applyUpdate}
           isAdmin={isAdmin}
           canExport={canExport}
-          onLogout={() => {
-            storageService.saveAccessMode('');
-            setAccessMode('');
-          }}
+          onLogout={handleLogout}
         />
 
         {/* Feedback notification */}
         {syncFeedback && (
           <div
+            role={syncFeedback.type === 'error' ? 'alert' : 'status'}
             className={`mb-3 p-3 rounded-xl text-xs font-medium flex items-center justify-between shadow-xs ${
               syncFeedback.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
@@ -1091,8 +1154,10 @@ export default function App() {
               <span className="truncate">{syncFeedback.message}</span>
             </div>
             <button
+              type="button"
+              aria-label="Fermer la notification de synchronisation"
               onClick={() => setSyncFeedback(null)}
-              className="text-slate-400 hover:text-slate-700 font-bold px-1 text-sm cursor-pointer shrink-0"
+              className="text-slate-500 hover:text-slate-800 font-bold px-1 text-sm cursor-pointer shrink-0"
             >
               ×
             </button>
@@ -1103,21 +1168,32 @@ export default function App() {
         <div className="lg:hidden mb-3">
           <button
             type="button"
+            aria-expanded={isMobileFiltersOpen}
             onClick={() => setIsMobileFiltersOpen(!isMobileFiltersOpen)}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl shadow-xs text-xs font-semibold text-slate-800 transition cursor-pointer"
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl shadow-xs text-xs font-semibold transition cursor-pointer border ${
+              isVisitesView
+                ? 'bg-[#0B0F17] border-slate-800 text-slate-100'
+                : 'bg-white border-slate-200 text-slate-800'
+            }`}
           >
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                isVisitesView ? 'bg-emerald-500/15 text-emerald-400' : 'bg-blue-50 text-blue-600'
+              }`}>
                 <SlidersHorizontal className="w-3.5 h-3.5" />
               </div>
               <span className="font-bold">Filtres de recherche</span>
               {activeFiltersCount > 0 && (
-                <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs ${
+                  isVisitesView ? 'bg-emerald-500 text-slate-950' : 'bg-blue-600 text-white'
+                }`}>
                   {activeFiltersCount} actif{activeFiltersCount > 1 ? 's' : ''}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 text-blue-600 font-semibold text-xs">
+            <div className={`flex items-center gap-1.5 font-semibold text-xs ${
+              isVisitesView ? 'text-emerald-400' : 'text-blue-600'
+            }`}>
               <span>{isMobileFiltersOpen ? 'Masquer' : 'Modifier les filtres'}</span>
               <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${isMobileFiltersOpen ? 'rotate-180' : ''}`} />
             </div>
@@ -1137,48 +1213,55 @@ export default function App() {
             <Sidebar {...sidebarProps} />
           </div>
 
-          {/* Main Content Area */}
+          {/* Main Content Area — each tab isolated in its own ErrorBoundary */}
           <main className="min-w-0">
             {activeTab === 'pOverview' && (
-              <OverviewTab
-                tasks={filteredTasks}
-                allTasksCount={scopedTasks.length}
-                onConsultTask={handleConsultTask}
-              />
+              <ErrorBoundary scopeLabel="Suivi des Tâches">
+                <OverviewTab
+                  tasks={filteredTasks}
+                  allTasksCount={scopedTasks.length}
+                  onConsultTask={handleConsultTask}
+                />
+              </ErrorBoundary>
             )}
 
             {activeTab === 'pFrigos' && (
-              <FrigosTab
-                frigoData={scopedFrigoData}
-                zSerial={zSerial}
-                zStatuts={zStatuts}
-                zAnnees={zAnnees}
-                zContrats={zContrats}
-                zReps={zReps}
-                zSups={zSups}
-                zChefs={zChefs}
-                zRisques={zRisques}
-                zActions={zActions}
-              />
+              <ErrorBoundary scopeLabel="Suivi des Frigos">
+                <FrigosTab
+                  frigoData={scopedFrigoData}
+                  zSerial={zSerial}
+                  zStatuts={zStatuts}
+                  zAnnees={zAnnees}
+                  zContrats={zContrats}
+                  zReps={zReps}
+                  zSups={zSups}
+                  zChefs={zChefs}
+                  zRisques={zRisques}
+                  zActions={zActions}
+                  onResetFilters={handleResetFrigos}
+                />
+              </ErrorBoundary>
             )}
 
             {isVisitesView && (
-              <VisitesTab
-                visiteData={visiteData}
-                isLoading={isSyncingVisites}
-                onRefresh={() => syncVisitesFromServer(accessMode, true)}
-                vDateFrom={vDateFrom}
-                vDateTo={vDateTo}
-                vChefs={vChefs}
-                vCdrs={vCdrs}
-                vReps={vReps}
-                vStatutsClient={vStatutsClient}
-                vClasses={vClasses}
-                vConformites={vConformites}
-                vVisiteurs={vVisiteurs}
-                vSearch={vSearch}
-                onQuickFilterConformite={setVConformites}
-              />
+              <ErrorBoundary scopeLabel="Visites Clients">
+                <VisitesTab
+                  visiteData={visiteData}
+                  isLoading={isSyncingVisites}
+                  onRefresh={() => syncVisitesFromServer(true)}
+                  vDateFrom={vDateFrom}
+                  vDateTo={vDateTo}
+                  vChefs={vChefs}
+                  vCdrs={vCdrs}
+                  vReps={vReps}
+                  vStatutsClient={vStatutsClient}
+                  vClasses={vClasses}
+                  vConformites={vConformites}
+                  vVisiteurs={vVisiteurs}
+                  vSearch={vSearch}
+                  onQuickFilterConformite={setVConformites}
+                />
+              </ErrorBoundary>
             )}
           </main>
         </div>
@@ -1193,29 +1276,27 @@ export default function App() {
           task={viewingTask}
         />
 
-        {/* Liens d'Intégration AppSheet */}
         <AppSheetLinksModal
           isOpen={isAppSheetLinksOpen}
           onClose={() => setIsAppSheetLinksOpen(false)}
         />
 
-        {/* PWA / Mobile Install Modal */}
         <PWAInstallModal
           isOpen={isInstallModalOpen}
           onClose={() => setIsInstallModalOpen(false)}
         />
 
-        {/* Modal de Gestion des Accès et Permissions par CDZ */}
-        <AccessControlModal
-          isOpen={isAccessModalOpen}
-          onClose={() => setIsAccessModalOpen(false)}
-          permissions={cdzPermissions}
-          onSavePermissions={handleSaveCdzPermissions}
-          currentAccessMode={accessMode}
-          onSelectAccessMode={handleAccessModeChange}
-          managersList={managersList}
-          onSaveManagersList={handleSaveManagersList}
-        />
+        {isAdmin && (
+          <AccessControlModal
+            isOpen={isAccessModalOpen}
+            onClose={() => setIsAccessModalOpen(false)}
+            permissions={cdzPermissions}
+            onSavePermissions={handleSaveCdzPermissions}
+            onSelectAccessMode={handleAccessModeChange}
+            managersList={managersList}
+            onSaveManagersList={handleSaveManagersList}
+          />
+        )}
       </div>
     </div>
   );

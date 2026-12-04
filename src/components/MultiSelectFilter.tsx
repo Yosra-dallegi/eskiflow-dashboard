@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useId } from 'react';
 import { ChevronDown, Check, X, Search } from 'lucide-react';
 
 export interface MultiSelectOption {
@@ -14,7 +14,7 @@ interface MultiSelectFilterProps {
   selectedValues: string[];
   onChange: (values: string[]) => void;
   disabled?: boolean;
-  nudeTheme?: boolean;
+  darkTheme?: boolean;
 }
 
 export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
@@ -24,11 +24,14 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
   selectedValues,
   onChange,
   disabled = false,
-  nudeTheme = false
+  darkTheme = false
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const labelId = useId();
+  const listboxId = useId();
 
   // Normaliser les options
   const normalizedOptions: MultiSelectOption[] = useMemo(() => {
@@ -47,18 +50,28 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
     return normalizedOptions.filter((opt) => opt.label.toLowerCase().includes(q));
   }, [normalizedOptions, search]);
 
-  // Fermer le dropdown en cliquant à l'extérieur
+  // Fermer le dropdown en cliquant à l'extérieur ou sur Escape
   useEffect(() => {
+    if (!isOpen) return;
+
     const handleClickOutside = (event: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -71,8 +84,7 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
   };
 
   const handleSelectAll = () => {
-    const allVals = normalizedOptions.map((o) => o.value);
-    onChange(allVals);
+    onChange(normalizedOptions.map((o) => o.value));
   };
 
   const handleClearAll = () => {
@@ -86,18 +98,20 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
       const match = normalizedOptions.find((o) => o.value === selectedValues[0]);
       return match ? match.label : selectedValues[0];
     }
-    return `${selectedValues.length} sélectionnés`;
+    return `${selectedValues.length} sélectionné(s)`;
   }, [selectedValues, normalizedOptions, placeholder]);
 
   return (
     <div className="flex flex-col text-xs font-medium text-slate-500 gap-1 relative" ref={containerRef}>
       <div className="flex items-center justify-between">
-        <span className={nudeTheme ? 'font-medium text-slate-300' : 'font-semibold text-slate-700'}>{label}</span>
+        <span id={labelId} className={darkTheme ? 'font-medium text-slate-300' : 'font-semibold text-slate-700'}>
+          {label}
+        </span>
         {selectedValues.length > 0 && (
           <button
             type="button"
             onClick={handleClearAll}
-            className={nudeTheme ? 'text-[10px] text-emerald-400 hover:underline font-semibold cursor-pointer' : 'text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
+            className={darkTheme ? 'text-[10px] text-emerald-400 hover:underline font-semibold cursor-pointer' : 'text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
           >
             Effacer
           </button>
@@ -106,11 +120,16 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
 
       {/* Bouton déclencheur */}
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
-        onClick={() => setIsOpen(!isOpen)}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-labelledby={labelId}
+        aria-controls={isOpen ? listboxId : undefined}
+        onClick={() => setIsOpen((prev) => !prev)}
         className={`w-full flex items-center justify-between text-left text-xs font-normal rounded-lg p-2 transition cursor-pointer ${
-          nudeTheme
+          darkTheme
             ? `bg-[#141A24] border ${isOpen ? 'border-emerald-500 ring-1 ring-emerald-500/30' : 'border-slate-800 hover:border-slate-700'}`
             : `bg-slate-50 border ${isOpen ? 'border-blue-500 bg-white ring-2 ring-blue-100' : 'border-slate-200 hover:bg-slate-100/70'}`
         } ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
@@ -118,48 +137,55 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
         <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-1">
           {selectedValues.length > 0 ? (
             <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-              nudeTheme ? 'bg-emerald-500 text-slate-950' : 'bg-blue-600 text-white'
+              darkTheme ? 'bg-emerald-500 text-slate-950' : 'bg-blue-600 text-white'
             }`}>
               {selectedValues.length}
             </span>
           ) : null}
           <span className={`truncate text-xs ${
             selectedValues.length > 0
-              ? (nudeTheme ? 'font-semibold text-white' : 'font-semibold text-slate-900')
-              : (nudeTheme ? 'text-slate-400' : 'text-slate-500')
+              ? (darkTheme ? 'font-semibold text-white' : 'font-semibold text-slate-900')
+              : (darkTheme ? 'text-slate-400' : 'text-slate-500')
           }`}>
             {summaryText}
           </span>
         </div>
-        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${nudeTheme ? 'text-slate-400' : 'text-slate-400'} ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform text-slate-400 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {/* Menu popover */}
       {isOpen && (
-        <div className={`absolute top-[calc(100%+4px)] left-0 w-full min-w-[220px] rounded-xl shadow-xl z-50 p-2 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150 ${
-          nudeTheme ? 'bg-[#11161F] border border-slate-700 text-slate-200' : 'bg-white border border-slate-200'
-        }`}>
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-multiselectable="true"
+          aria-labelledby={labelId}
+          className={`absolute top-[calc(100%+4px)] left-0 w-full min-w-[220px] rounded-xl shadow-xl z-50 p-2 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150 ${
+            darkTheme ? 'bg-[#11161F] border border-slate-700 text-slate-200' : 'bg-white border border-slate-200'
+          }`}
+        >
           {/* Barre de recherche si plus de 5 options */}
           {normalizedOptions.length > 5 && (
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                aria-label={`Filtrer ${label}`}
                 placeholder="Filtrer..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className={`w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg focus:outline-none ${
-                  nudeTheme
+                className={`w-full pl-8 pr-7 py-1.5 text-xs rounded-lg focus:outline-none ${
+                  darkTheme
                     ? 'bg-[#18202C] border border-slate-700 text-slate-100 placeholder-slate-400 focus:border-emerald-500'
-                    : 'bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500'
+                    : 'bg-slate-50 border border-slate-200 text-slate-800 focus:bg-white focus:border-blue-500'
                 }`}
-                autoFocus
               />
               {search && (
                 <button
                   type="button"
+                  aria-label="Effacer la recherche"
                   onClick={() => setSearch('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -168,18 +194,20 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
           )}
 
           {/* Raccourcis Tout cocher / Tout effacer */}
-          <div className={`flex items-center justify-between px-1 pb-1 border-b text-[11px] ${nudeTheme ? 'border-slate-800' : 'border-slate-100'}`}>
+          <div className={`flex items-center justify-between px-1 pb-1 border-b text-[11px] ${darkTheme ? 'border-slate-800' : 'border-slate-100'}`}>
             <button
               type="button"
               onClick={handleSelectAll}
-              className={nudeTheme ? 'text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer' : 'text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
+              className={darkTheme ? 'text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer' : 'text-blue-600 hover:text-blue-800 font-semibold cursor-pointer'}
             >
               Tout cocher
             </button>
             <button
               type="button"
               onClick={handleClearAll}
-              className="text-slate-400 hover:text-slate-200 cursor-pointer"
+              className={darkTheme
+                ? 'text-slate-400 hover:text-slate-200 font-medium cursor-pointer'
+                : 'text-slate-600 hover:text-slate-900 font-medium cursor-pointer'}
             >
               Tout désélectionner
             </button>
@@ -195,25 +223,35 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
               filteredOptions.map((opt) => {
                 const isChecked = selectedValues.includes(opt.value);
                 return (
-                  <label
+                  <button
                     key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isChecked}
                     onClick={() => toggleOption(opt.value)}
-                    className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition select-none ${
-                      nudeTheme
-                        ? (isChecked ? 'bg-emerald-500/15 text-emerald-300 font-semibold' : 'text-slate-300 hover:bg-slate-800')
-                        : (isChecked ? 'bg-blue-50 text-blue-900 font-semibold' : 'text-slate-700 hover:bg-slate-100')
+                    onKeyDown={(e) => {
+                      if (e.key === ' ' || e.key === 'Enter') {
+                        e.preventDefault();
+                        toggleOption(opt.value);
+                      }
+                    }}
+                    className={`w-full text-left flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition select-none focus:outline-none focus:ring-2 ${
+                      darkTheme
+                        ? (isChecked ? 'bg-emerald-500/15 text-emerald-300 font-semibold focus:ring-emerald-500/50' : 'text-slate-300 hover:bg-slate-800 focus:ring-emerald-500/50')
+                        : (isChecked ? 'bg-blue-50 text-blue-900 font-semibold focus:ring-blue-400/50' : 'text-slate-700 hover:bg-slate-100 focus:ring-blue-400/50')
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
-                      <div
+                      <span
+                        aria-hidden="true"
                         className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition ${
-                          nudeTheme
+                          darkTheme
                             ? (isChecked ? 'bg-emerald-500 border-emerald-500 text-slate-950' : 'border-slate-600 bg-[#18202C]')
                             : (isChecked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white')
                         }`}
                       >
                         {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                      </div>
+                      </span>
                       <span className="truncate">{opt.label}</span>
                     </div>
                     {opt.count !== undefined && (
@@ -221,7 +259,7 @@ export const MultiSelectFilter: React.FC<MultiSelectFilterProps> = ({
                         {opt.count}
                       </span>
                     )}
-                  </label>
+                  </button>
                 );
               })
             )}

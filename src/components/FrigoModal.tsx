@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { FrigoItem } from '../types/task';
 import { FRZ_LIBELLES } from '../services/exportService';
+import { frDate } from '../utils/helpers';
 import { X } from 'lucide-react';
 
 interface FrigoModalProps {
@@ -18,60 +19,48 @@ const FRZ_FICHE: [string, string[]][] = [
   ['Impacts', ['impactActivation', 'impactScan', 'impactRythmeVente', 'impactStatut', 'impactDetection', 'impactGps', 'impactContrat']]
 ];
 
-const frDate = (s?: any) => {
-  if (!s) return '—';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(s))) {
-    return String(s).split('-').reverse().join('/');
-  }
-  return String(s);
-};
-
 const FRZ_DATES = ['datePremFact', 'dateDerFact', 'dateDernScan', 'date'];
 
 export const FrigoModal: React.FC<FrigoModalProps> = ({ frigo, onClose }) => {
   useEffect(() => {
+    if (!frigo) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [frigo, onClose]);
 
   if (!frigo) return null;
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="frigo-modal-title"
       onClick={onClose}
-      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-150"
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative border border-slate-200"
+        className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border border-slate-200"
       >
-        {/* Close button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        {/* Modal Head */}
-        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 mb-5 border-b border-slate-200 pr-10">
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+        {/* Sticky Modal Head */}
+        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-slate-200 bg-white sticky top-0 z-10 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
               Fiche frigo
             </span>
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight mt-0.5">
+            <h2 id="frigo-modal-title" className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mt-0.5 break-all">
               {frigo.serial}
             </h2>
-            <div className="text-xs text-slate-500 mt-1">
+            <div className="text-xs text-slate-600 mt-1">
               <strong className="text-slate-800">{frigo.nomClient || '—'}</strong> · Code :{' '}
               <span className="font-mono">{frigo.codeClient || '—'}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">
               {frigo.statutFrz || 'Statut FRZ —'}
             </span>
@@ -86,11 +75,19 @@ export const FrigoModal: React.FC<FrigoModalProps> = ({ frigo, onClose }) => {
             >
               Risque : {frigo.risque || '—'}
             </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer la fiche frigo"
+              className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
         {/* Sections Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-5 sm:p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-4">
           {FRZ_FICHE.map(([sectionTitle, fields]) => (
             <div
               key={sectionTitle}
@@ -102,10 +99,10 @@ export const FrigoModal: React.FC<FrigoModalProps> = ({ frigo, onClose }) => {
               <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
                 {fields.map((fKey) => {
                   const label = FRZ_LIBELLES[fKey] || fKey;
-                  const rawVal = (frigo as any)[fKey];
+                  const rawVal = (frigo as unknown as Record<string, unknown>)[fKey];
                   const val =
                     FRZ_DATES.indexOf(fKey) > -1
-                      ? frDate(rawVal)
+                      ? frDate(rawVal != null ? String(rawVal) : undefined)
                       : rawVal === '' || rawVal == null
                       ? '—'
                       : String(rawVal);

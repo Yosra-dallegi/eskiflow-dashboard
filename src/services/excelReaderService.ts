@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
-import { TaskItem, RealisationData, FrigoData, FrigoItem } from '../types/task';
+import type { TaskItem, FrigoData, FrigoItem } from '../types/task';
+import { normalizeChefZoneName } from '../utils/helpers';
 
 // --- Normalisation & Utilitaires ---
 
@@ -15,10 +16,18 @@ export function norm(h: any): string {
 }
 
 export function cleCode(v: any): string {
-  const t = String(v == null ? '' : v).trim();
+  if (v == null) return '';
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return '';
+    return Number.isInteger(v) ? v.toFixed(0) : String(v);
+  }
+  const t = String(v).trim();
   if (t === '') return '';
-  const n = Number(t.replace(/\s/g, '').replace(',', '.'));
-  return isNaN(n) ? t : String(n);
+  // Préserver les codes non numériques, notation scientifique (ex: 123E4) et codes longs (> 15 chiffres)
+  if (/[eE]/.test(t) || !/^\d+$/.test(t) || t.length > 15) {
+    return t;
+  }
+  return t;
 }
 
 export function num(v: any): number {
@@ -30,25 +39,42 @@ export function num(v: any): number {
 export function isoDate(v: any): string {
   if (!v) return '';
   if (v instanceof Date) {
-    const y = v.getFullYear();
-    const m = ('0' + (v.getMonth() + 1)).slice(-2);
-    const d = ('0' + v.getDate()).slice(-2);
+    if (isNaN(v.getTime())) return '';
+    const y = v.getUTCFullYear();
+    const m = ('0' + (v.getUTCMonth() + 1)).slice(-2);
+    const d = ('0' + v.getUTCDate()).slice(-2);
     return `${y}-${m}-${d}`;
   }
   // Excel numeric date check (e.g. 45000)
   if (typeof v === 'number' && v > 20000 && v < 60000) {
     const date = new Date(Math.round((v - 25569) * 86400 * 1000));
-    const y = date.getFullYear();
-    const m = ('0' + (date.getMonth() + 1)).slice(-2);
-    const d = ('0' + date.getDate()).slice(-2);
+    const y = date.getUTCFullYear();
+    const m = ('0' + (date.getUTCMonth() + 1)).slice(-2);
+    const d = ('0' + date.getUTCDate()).slice(-2);
     return `${y}-${m}-${d}`;
   }
   const s = String(v).trim();
   const m1 = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (m1) return `${m1[3]}-${('0' + m1[2]).slice(-2)}-${('0' + m1[1]).slice(-2)}`;
+  if (m1) {
+    const day = parseInt(m1[1], 10);
+    const month = parseInt(m1[2], 10);
+    const year = parseInt(m1[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${('0' + month).slice(-2)}-${('0' + day).slice(-2)}`;
+    }
+    return '';
+  }
   const m2 = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m2) return `${m2[1]}-${('0' + m2[2]).slice(-2)}-${('0' + m2[3]).slice(-2)}`;
-  return s;
+  if (m2) {
+    const year = parseInt(m2[1], 10);
+    const month = parseInt(m2[2], 10);
+    const day = parseInt(m2[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${('0' + month).slice(-2)}-${('0' + day).slice(-2)}`;
+    }
+    return '';
+  }
+  return '';
 }
 
 function findCol(keys: string[], ...candidates: string[]): string | null {
@@ -61,15 +87,14 @@ function findCol(keys: string[], ...candidates: string[]): string | null {
     const found = keys.find((k) => k === c || k.startsWith(c + '_') || k.endsWith('_' + c));
     if (found) return found;
   }
-  // 3. Contains
+  // 3. Contains (uniquement pour des candidats suffisamment longs)
   for (const c of candidates) {
+    if (c.length < 4) continue;
     const found = keys.find((k) => k.includes(c));
     if (found) return found;
   }
   return null;
 }
-
-import { CDZ_LIST, getCdzByZoneOrEmail } from '../data/cdzData';
 
 // --- 1. Parser pour Tâches & Clients ---
 
@@ -126,6 +151,7 @@ export function parseTasksExcel(workbook: XLSX.WorkBook, externalClientsIndex?: 
         });
         const code = cleCode(kCode ? o[kCode] : '');
         if (code) {
+          const dateInsc = kDins ? isoDate(o[kDins]) : '';
           const entry = {
             chef: String(kChef ? o[kChef] || '' : '').trim(),
             cdr: String(kCdr ? o[kCdr] || '' : '').trim(),
@@ -134,8 +160,8 @@ export function parseTasksExcel(workbook: XLSX.WorkBook, externalClientsIndex?: 
             ca25: kCa25 ? num(o[kCa25]) : 0,
             ca26: kCa26 ? num(o[kCa26]) : 0,
             statut: String(kStatut ? o[kStatut] || '' : '').trim(),
-            dateInsc: kDins ? isoDate(o[kDins]) : '',
-            inscrit: kDins ? String(o[kDins] || '').trim() !== '' : false,
+            dateInsc,
+            inscrit: Boolean(dateInsc),
             lat: kLat ? num(o[kLat]) : 0,
             lng: kLng ? num(o[kLng]) : 0,
             habillage: String(kHabillage ? o[kHabillage] || '' : '').trim()
@@ -206,7 +232,7 @@ export function parseTasksExcel(workbook: XLSX.WorkBook, externalClientsIndex?: 
         dateReal: dateRealIso,
         realisePar: String((kRealPar ? t[kRealPar] : '') || ''),
         dateCreation: isoDate(kDateCrea ? t[kDateCrea] : ''),
-        trouve: !!clientsIndex[code],
+        trouve: isMatched,
         chef: chef || '— Non rattaché —',
         cdr: c.cdr || String(t['cdr'] || t['des_delegation'] || ''),
         repr: c.repr || String(t['repr'] || t['nom_rep'] || ''),
@@ -227,168 +253,7 @@ export function parseTasksExcel(workbook: XLSX.WorkBook, externalClientsIndex?: 
     });
 }
 
-/**
- * Charge immédiatement les tâches depuis le fichier CSV statique en cas de délai / panne serveur
- * Réconcilie automatiquement avec la base clients statique (9 000+ clients)
- */
-export async function loadTasksFromStaticCsv(): Promise<TaskItem[]> {
-  try {
-    let clientsIndex: Record<string, any> = {};
-    try {
-      const clRes = await fetch('/data/clients_base_cache.xlsx');
-      if (clRes.ok) {
-        const clBuf = await clRes.arrayBuffer();
-        const clWb = XLSX.read(clBuf, { type: 'buffer' });
-        const clSheetName = clWb.SheetNames.find((s) => s.toLowerCase().includes('client') || s.toLowerCase().includes('base')) || clWb.SheetNames[0];
-        const clSheet = clWb.Sheets[clSheetName];
-        if (clSheet) {
-          const rawClData: any[][] = XLSX.utils.sheet_to_json(clSheet, { header: 1 });
-          if (rawClData.length >= 2) {
-            const clHeads = (rawClData[0] || []).map(norm);
-            const kCode = findCol(clHeads, 'code_client', 'client_code', 'code');
-            const kChef = findCol(clHeads, 'nom_chef_zone', 'chef_zone', 'chef');
-            const kCdr = findCol(clHeads, 'des_delegation', 'cdr', 'delegation');
-            const kRepr = findCol(clHeads, 'nom_rep', 'repr_nom', 'representant');
-            const kNom = findCol(clHeads, 'raison_social', 'client_nom', 'nom');
-            const kCa25 = findCol(clHeads, 'ca_2025', 'ca_ttc_sell_out_2025');
-            const kCa26 = findCol(clHeads, 'ca_2026', 'ca_ttc_sell_out_2026');
-            const kStatut = findCol(clHeads, 'statut');
-            const kDins = findCol(clHeads, 'date_inscription', 'date_insc');
-            const kLat = findCol(clHeads, 'latitude', 'lat');
-            const kLng = findCol(clHeads, 'longitude', 'lng');
-            const kHab = findCol(clHeads, 'etat_d_avancement_habillage', 'habillage');
-
-            rawClData.slice(1).forEach((r) => {
-              const o: Record<string, any> = {};
-              clHeads.forEach((h, i) => { if (h) o[h] = r[i]; });
-              const code = cleCode(kCode ? o[kCode] : '');
-              if (code) {
-                const entry = {
-                  chef: String(kChef ? o[kChef] || '' : '').trim(),
-                  cdr: String(kCdr ? o[kCdr] || '' : '').trim(),
-                  repr: String(kRepr ? o[kRepr] || '' : '').trim(),
-                  nom: String(kNom ? o[kNom] || '' : '').trim(),
-                  ca25: kCa25 ? num(o[kCa25]) : 0,
-                  ca26: kCa26 ? num(o[kCa26]) : 0,
-                  statut: String(kStatut ? o[kStatut] || '' : '').trim(),
-                  dateInsc: kDins ? isoDate(o[kDins]) : '',
-                  inscrit: kDins ? String(o[kDins] || '').trim() !== '' : false,
-                  lat: kLat ? num(o[kLat]) : 0,
-                  lng: kLng ? num(o[kLng]) : 0,
-                  habillage: String(kHab ? o[kHab] || '' : '').trim()
-                };
-                clientsIndex[code] = entry;
-                const unpadded = code.replace(/^0+/, '');
-                if (unpadded && unpadded !== code) clientsIndex[unpadded] = entry;
-              }
-            });
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('Erreur chargement clients_base_cache:', e);
-    }
-
-    const res = await fetch('/data/eskiflow_taches.csv');
-    if (!res.ok) return [];
-    const text = await res.text();
-    if (!text || text.length < 50) return [];
-    const wb = XLSX.read(text, { type: 'string' });
-    return parseTasksExcel(wb, clientsIndex);
-  } catch (e) {
-    console.warn('Failed to load tasks from static CSV:', e);
-    return [];
-  }
-}
-
-/**
- * Charge immédiatement les frigos depuis le fichier cache statique (7 100+ frigos)
- */
-export async function loadFrigosFromStaticCache(): Promise<FrigoData | null> {
-  try {
-    const res = await fetch('/data/frigos_cache.xlsx');
-    if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    const wb = XLSX.read(buf, { type: 'buffer' });
-    return parseFrigosExcel(wb, 'FREEZER_LISTING');
-  } catch (e) {
-    console.warn('Failed to load frigos from static cache:', e);
-    return null;
-  }
-}
-
-// --- 2. Parser pour Réalisation Ventes ---
-
-export function parseRealisationExcel(workbook: XLSX.WorkBook): RealisationData {
-  const sheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-  if (!sheet) throw new Error("Onglet de réalisation introuvable.");
-
-  const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-  if (rawData.length < 2) return { rows: [], noms: {}, maj: new Date().toLocaleTimeString('fr-FR') };
-
-  const headers = (rawData[0] || []).map(norm);
-  const kAnnee = findCol(headers, 'annee', 'exercice');
-  const kCode = findCol(headers, 'code_client', 'client_code', 'code');
-  const kNom = findCol(headers, 'nom_client', 'raison_social', 'nom');
-  const kHt = findCol(headers, 'total_ht', 'montant_ht', 'ht', 'chiffre_d_affaires');
-  const kFac = findCol(headers, 'num_facture', 'facture', 'num_piece', 'piece');
-  const kMois = findCol(headers, 'mois');
-  const kDate = findCol(headers, 'date_facture', 'date');
-
-  const agg: Record<string, number> = {};
-  const noms: Record<string, string> = {};
-
-  rawData.slice(1).forEach((r) => {
-    const o: Record<string, any> = {};
-    headers.forEach((h, i) => {
-      if (h) o[h] = r[i];
-    });
-
-    if (kAnnee && o[kAnnee] != null) {
-      const vA = String(o[kAnnee]).trim();
-      if (vA && vA !== '2026' && vA !== '26') return;
-    }
-
-    const code = cleCode(kCode ? o[kCode] : '');
-    if (!code) return;
-
-    const nom = String(kNom ? o[kNom] || '' : '').trim();
-    if (nom) noms[code] = nom;
-
-    let mois = 0;
-    if (kMois && o[kMois] != null) {
-      mois = num(o[kMois]);
-    } else if (kDate && o[kDate]) {
-      const iso = isoDate(o[kDate]);
-      if (iso) mois = parseInt(iso.split('-')[1], 10) || 0;
-    }
-
-    const fac = String(kFac ? o[kFac] || '' : '').trim().toUpperCase();
-    const pref = fac.slice(0, 3) || 'FAC';
-    const amount = kHt ? num(o[kHt]) : 0;
-
-    const key = `${code}|${mois}|${pref}`;
-    agg[key] = (agg[key] || 0) + amount;
-  });
-
-  const rows: [string, number, string, number][] = Object.keys(agg).map((k) => {
-    const p = k.split('|');
-    return [p[0], +p[1], p[2], Math.round(agg[k] * 1000) / 1000];
-  });
-
-  const now = new Date();
-  const z = (n: number) => ('0' + n).slice(-2);
-  const majStr = `${z(now.getDate())}/${z(now.getMonth() + 1)}/${now.getFullYear()} ${z(now.getHours())}:${z(now.getMinutes())}`;
-
-  return {
-    rows,
-    noms,
-    maj: majStr
-  };
-}
-
-// --- 3. Parser pour Suivi Frigos (supporte 7 122+ lignes) ---
+// --- 2. Parser pour Suivi Frigos (supporte 7 122+ lignes) ---
 
 const FRZ_CHAMPS: Record<string, string[]> = {
   serial: ['serialnumber', 'serial_number', 'serial', 'n_serie', 'no_serie', 'num_serie', 'matricule', 'appareil', 'materiel', 'code_materiel'],
@@ -526,6 +391,8 @@ export function parseFrigosExcel(workbook: XLSX.WorkBook, specificSheetName?: st
   Object.keys(FRZ_CHAMPS).forEach((k) => {
     idx[k] = findCol(headers, ...FRZ_CHAMPS[k]);
   });
+  const colLat = findCol(headers, 'latitude', 'lat');
+  const colLng = findCol(headers, 'longitude', 'lng');
 
   const frigos: FrigoItem[] = [];
 
@@ -560,30 +427,11 @@ export function parseFrigosExcel(workbook: XLSX.WorkBook, specificSheetName?: st
     item.nbScan = item.nbScan !== '' ? num(item.nbScan) : 0;
 
     // Normalisation du nom officiel du Chef de Zone
-    const rawChef = String(item.chefZone || '').trim();
-    const rawChefUpper = rawChef.toUpperCase();
-    if (rawChefUpper.includes('BOUK') || rawChefUpper.includes('TARAK')) {
-      item.chefZone = 'BOUKOTTAYA TAREK';
-    } else if (rawChefUpper.includes('EZZAR')) {
-      item.chefZone = 'EZZAR SAMI';
-    } else if (rawChefUpper.includes('DABEGHI') || rawChefUpper.includes('DEBEGHI')) {
-      item.chefZone = 'DABEGHI LOTFI';
-    } else if (rawChefUpper.includes('JOUINI')) {
-      item.chefZone = 'JOUINI MOHAMED';
-    } else if (rawChefUpper.includes('HASNAOUI')) {
-      item.chefZone = 'MOURAD HASNAOUI';
-    } else if (rawChefUpper.includes('SOUDANI')) {
-      item.chefZone = 'SOUDANI FAHMI';
-    } else if (rawChefUpper.includes('CHOUCHENE')) {
-      item.chefZone = 'CHOUCHENE ABDELMAJID';
-    }
+    item.chefZone = normalizeChefZoneName(item.chefZone);
 
     // GPS coordinates
     let lat: number | undefined;
     let lng: number | undefined;
-
-    const colLat = findCol(headers, 'latitude', 'lat');
-    const colLng = findCol(headers, 'longitude', 'lng');
 
     if (colLat && colLng && o[colLat] && o[colLng]) {
       lat = num(o[colLat]);

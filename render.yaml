@@ -4,9 +4,14 @@ services:
     runtime: node
     buildCommand: npm install --legacy-peer-deps && npm run build
     startCommand: node server.js
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: GEMINI_API_KEY
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APPSHEET_WEBHOOK_SECRET
         sync: false
     autoDeploy: true

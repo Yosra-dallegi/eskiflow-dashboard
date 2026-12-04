@@ -1,11 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Chart as ChartJS, registerables } from 'chart.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Chart as ChartJS,
+  DoughnutController,
+  ArcElement,
+  Tooltip,
+  Legend
+} from 'chart.js';
 import L from 'leaflet';
-import { FrigoData, FrigoItem } from '../types/task';
+import { FrigoData, FrigoFilters, FrigoItem } from '../types/task';
 import { FrigoModal } from './FrigoModal';
-import { MapPin } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  MapPin,
+  RotateCcw
+} from 'lucide-react';
+import { escapeHtml, filterFrigos, fmt, frDate } from '../utils/helpers';
 
-ChartJS.register(...registerables);
+ChartJS.register(DoughnutController, ArcElement, Tooltip, Legend);
 
 interface FrigosTabProps {
   frigoData: FrigoData;
@@ -18,53 +33,28 @@ interface FrigosTabProps {
   zChefs?: string[];
   zRisques?: string[];
   zActions?: string[];
-  zStatut?: string;
-  zAnnee?: string;
-  zContrat?: string;
-  zRep?: string;
-  zSup?: string;
-  zChef?: string;
-  zRisque?: string;
-  zAction?: string;
-  onUpdateFrigos?: (data: FrigoData) => void;
-  onOpenExcelSync?: () => void;
+  onResetFilters?: () => void;
 }
 
 const PALETTE_F = ['#2557D6', '#2E9E6B', '#E0A526', '#D6455D', '#0E7C9B', '#4338CA', '#8B5CF6', '#64748B'];
-
-const frDate = (s?: any) => {
-  if (!s) return '—';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(s))) {
-    return String(s).split('-').reverse().join('/');
-  }
-  return String(s);
-};
+const MAX_FRIGOS_MARKERS = 1500;
 
 export const FrigosTab: React.FC<FrigosTabProps> = ({
   frigoData,
   zSerial,
-  zStatuts,
-  zAnnees,
-  zContrats,
-  zReps,
-  zSups,
-  zChefs,
-  zRisques,
-  zActions,
-  zStatut,
-  zAnnee,
-  zContrat,
-  zRep,
-  zSup,
-  zChef,
-  zRisque,
-  zAction,
-  onUpdateFrigos,
-  onOpenExcelSync
+  zStatuts = [],
+  zAnnees = [],
+  zContrats = [],
+  zReps = [],
+  zSups = [],
+  zChefs = [],
+  zRisques = [],
+  zActions = [],
+  onResetFilters
 }) => {
   const [selectedFrigo, setSelectedFrigo] = useState<FrigoItem | null>(null);
-  const [uploadFeedback, setUploadFeedback] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(50);
 
   const chartStatutRef = useRef<HTMLCanvasElement | null>(null);
   const chartRisqueRef = useRef<HTMLCanvasElement | null>(null);
@@ -75,125 +65,158 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
   const mapInstance = useRef<L.Map | null>(null);
   const layerGroup = useRef<L.LayerGroup | null>(null);
 
-  // Filter list
-  const q = zSerial.trim().toLowerCase();
-  const filteredFrigos = frigoData.frigos.filter((f) => {
-    if (q && !String(f.serial).toLowerCase().includes(q)) return false;
+  const filters: FrigoFilters = useMemo(
+    () => ({
+      zSerial,
+      zStatuts,
+      zAnnees,
+      zContrats,
+      zReps,
+      zSups,
+      zChefs,
+      zRisques,
+      zActions
+    }),
+    [zSerial, zStatuts, zAnnees, zContrats, zReps, zSups, zChefs, zRisques, zActions]
+  );
 
-    if (zStatuts && zStatuts.length > 0) {
-      if (!zStatuts.includes(f.statutFrz)) return false;
-    } else if (zStatut && f.statutFrz !== zStatut) return false;
+  const filteredFrigos = useMemo(
+    () => filterFrigos(frigoData.frigos, filters),
+    [frigoData.frigos, filters]
+  );
 
-    if (zAnnees && zAnnees.length > 0) {
-      if (!zAnnees.includes(f.annee)) return false;
-    } else if (zAnnee && f.annee !== zAnnee) return false;
-
-    if (zContrats && zContrats.length > 0) {
-      if (!zContrats.includes(f.contrat)) return false;
-    } else if (zContrat && f.contrat !== zContrat) return false;
-
-    if (zReps && zReps.length > 0) {
-      if (!zReps.includes(f.nomRep)) return false;
-    } else if (zRep && f.nomRep !== zRep) return false;
-
-    if (zSups && zSups.length > 0) {
-      if (!zSups.includes(f.superviseur)) return false;
-    } else if (zSup && f.superviseur !== zSup) return false;
-
-    if (zChefs && zChefs.length > 0) {
-      if (!zChefs.includes(f.chefZone)) return false;
-    } else if (zChef && f.chefZone !== zChef) return false;
-
-    if (zRisques && zRisques.length > 0) {
-      if (!zRisques.includes(f.risque)) return false;
-    } else if (zRisque && f.risque !== zRisque) return false;
-
-    if (zActions && zActions.length > 0) {
-      if (!zActions.includes(f.actions)) return false;
-    } else if (zAction && f.actions !== zAction) return false;
-
-    return true;
-  });
-
-  const distinctClients = new Set(filteredFrigos.map((f) => f.codeClient).filter(Boolean)).size;
-  const scannes = filteredFrigos.filter((f) => {
-    const num = parseFloat(String(f.nbScan).replace(',', '.')) || 0;
-    return num > 0;
-  }).length;
-
-  const helperColors = (key: keyof FrigoItem) => {
-    const m: Record<string, number> = {};
-    filteredFrigos.forEach((f) => {
-      const v = (f[key] as string) || '(vide)';
-      m[v] = (m[v] || 0) + 1;
-    });
-    const labels = Object.keys(m).sort((a, b) => m[b] - m[a]);
-    const couleurs: Record<string, string> = {};
-    labels.forEach((l, i) => {
-      couleurs[l] = PALETTE_F[i % PALETTE_F.length];
-    });
-    return { labels, counts: m, couleurs };
-  };
-
-  const { labels: statutLabels, counts: statutCounts, couleurs: statutColors } = helperColors('statutFrz');
-  const { labels: risqueLabels, counts: risqueCounts, couleurs: risqueColors } = helperColors('risque');
-
-  // Chart rendering effect
   useEffect(() => {
-    if (chartStatutRef.current) {
-      if (chartStatutInstance.current) chartStatutInstance.current.destroy();
-      chartStatutInstance.current = new ChartJS(chartStatutRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: statutLabels,
-          datasets: [
-            {
-              data: statutLabels.map((l) => statutCounts[l]),
-              backgroundColor: statutLabels.map((l) => statutColors[l])
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
-        }
-      });
+    setCurrentPage(1);
+  }, [filteredFrigos]);
+
+  const { distinctClients, scannes, statutStats, risqueStats, locatedFrigos, locatedCount } = useMemo(() => {
+    const clientSet = new Set<string>();
+    let scanCount = 0;
+    const statutMap: Record<string, number> = {};
+    const risqueMap: Record<string, number> = {};
+    const located: FrigoItem[] = [];
+
+    for (let i = 0; i < filteredFrigos.length; i++) {
+      const f = filteredFrigos[i];
+      if (f.codeClient) clientSet.add(f.codeClient);
+
+      const num = parseFloat(String(f.nbScan).replace(',', '.')) || 0;
+      if (num > 0) scanCount++;
+
+      const st = f.statutFrz || '(vide)';
+      statutMap[st] = (statutMap[st] || 0) + 1;
+
+      const rk = f.risque || '(vide)';
+      risqueMap[rk] = (risqueMap[rk] || 0) + 1;
+
+      if (f.lat && f.lng && Math.abs(f.lat) <= 90 && Math.abs(f.lng) <= 180) {
+        located.push(f);
+      }
     }
 
-    if (chartRisqueRef.current) {
-      if (chartRisqueInstance.current) chartRisqueInstance.current.destroy();
-      chartRisqueInstance.current = new ChartJS(chartRisqueRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: risqueLabels,
-          datasets: [
-            {
-              data: risqueLabels.map((l) => risqueCounts[l]),
-              backgroundColor: risqueLabels.map((l) => risqueColors[l])
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
-        }
-      });
-    }
+    const buildStats = (m: Record<string, number>) => {
+      const labels = Object.keys(m).sort((a, b) => m[b] - m[a]);
+      const data = labels.map((l) => m[l]);
+      const colors = labels.map((_, idx) => PALETTE_F[idx % PALETTE_F.length]);
+      return { labels, data, colors };
+    };
 
-    return () => {
-      chartStatutInstance.current?.destroy();
-      chartRisqueInstance.current?.destroy();
+    return {
+      distinctClients: clientSet.size,
+      scannes: scanCount,
+      statutStats: buildStats(statutMap),
+      risqueStats: buildStats(risqueMap),
+      locatedFrigos: located,
+      locatedCount: located.length
     };
   }, [filteredFrigos]);
 
-  // Leaflet map initialization (handles large datasets smoothly by limiting markers rendered if > 1500)
+  const isMapTruncated = locatedCount > MAX_FRIGOS_MARKERS;
+
+  const totalPages = Math.max(1, Math.ceil(filteredFrigos.length / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+
+  const paginatedFrigos = useMemo(
+    () => filteredFrigos.slice(startIdx, startIdx + pageSize),
+    [filteredFrigos, startIdx, pageSize]
+  );
+
+  // Chart rendering effect (mise à jour incrémentale)
+  useEffect(() => {
+    if (chartStatutRef.current) {
+      if (chartStatutInstance.current && chartStatutInstance.current.canvas === chartStatutRef.current) {
+        chartStatutInstance.current.data.labels = statutStats.labels;
+        chartStatutInstance.current.data.datasets[0].data = statutStats.data;
+        chartStatutInstance.current.data.datasets[0].backgroundColor = statutStats.colors;
+        chartStatutInstance.current.update('none');
+      } else {
+        chartStatutInstance.current?.destroy();
+        chartStatutInstance.current = new ChartJS(chartStatutRef.current, {
+          type: 'doughnut',
+          data: {
+            labels: statutStats.labels,
+            datasets: [
+              {
+                data: statutStats.data,
+                backgroundColor: statutStats.colors
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+          }
+        });
+      }
+    }
+
+    if (chartRisqueRef.current) {
+      if (chartRisqueInstance.current && chartRisqueInstance.current.canvas === chartRisqueRef.current) {
+        chartRisqueInstance.current.data.labels = risqueStats.labels;
+        chartRisqueInstance.current.data.datasets[0].data = risqueStats.data;
+        chartRisqueInstance.current.data.datasets[0].backgroundColor = risqueStats.colors;
+        chartRisqueInstance.current.update('none');
+      } else {
+        chartRisqueInstance.current?.destroy();
+        chartRisqueInstance.current = new ChartJS(chartRisqueRef.current, {
+          type: 'doughnut',
+          data: {
+            labels: risqueStats.labels,
+            datasets: [
+              {
+                data: risqueStats.data,
+                backgroundColor: risqueStats.colors
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+          }
+        });
+      }
+    }
+  }, [statutStats, risqueStats]);
+
+  // Cleanup Chart.js instances on unmount
+  useEffect(() => {
+    return () => {
+      chartStatutInstance.current?.destroy();
+      chartStatutInstance.current = null;
+      chartRisqueInstance.current?.destroy();
+      chartRisqueInstance.current = null;
+    };
+  }, []);
+
+  // Leaflet map initialization & update (preferCanvas + capped at MAX_FRIGOS_MARKERS)
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
     if (!mapInstance.current) {
-      const map = L.map(mapContainerRef.current).setView([34.5, 9.5], 6.5);
+      const map = L.map(mapContainerRef.current, { preferCanvas: true }).setView([34.5, 9.5], 6.5);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '© OpenStreetMap'
@@ -206,9 +229,7 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
     if (layerGroup.current && mapInstance.current) {
       layerGroup.current.clearLayers();
 
-      const pos = filteredFrigos.filter((f) => f.lat && f.lng);
-      // Pour une performance fluide même avec 7122 points :
-      const renderPoints = pos.slice(0, 1500);
+      const renderPoints = locatedFrigos.slice(0, MAX_FRIGOS_MARKERS);
 
       renderPoints.forEach((f) => {
         const col =
@@ -229,7 +250,7 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
         });
 
         marker.bindTooltip(
-          `<b>${f.serial}</b><br>${f.nomClient || ''}<br>${f.statutFrz || ''} · ${f.risque || ''}`
+          `<b>${escapeHtml(f.serial)}</b><br>${escapeHtml(f.nomClient || '')}<br>${escapeHtml(f.statutFrz || '')} · ${escapeHtml(f.risque || '')}`
         );
 
         marker.on('click', () => setSelectedFrigo(f));
@@ -243,11 +264,19 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
         );
       }
 
-      setTimeout(() => mapInstance.current?.invalidateSize(), 200);
+      const timer = window.setTimeout(() => mapInstance.current?.invalidateSize(), 200);
+      return () => window.clearTimeout(timer);
     }
-  }, [filteredFrigos]);
+  }, [locatedFrigos]);
 
-  const locatedCount = filteredFrigos.filter((f) => f.lat && f.lng).length;
+  // Cleanup Leaflet map on unmount
+  useEffect(() => {
+    return () => {
+      mapInstance.current?.remove();
+      mapInstance.current = null;
+      layerGroup.current = null;
+    };
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -301,14 +330,20 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
 
       {/* Carte des frigos */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
             <MapPin className="w-4 h-4 text-blue-600" />
-            Carte des frigos
+            <span>Carte des frigos</span>
             <span className="text-xs font-normal text-slate-500">
-              ({locatedCount.toLocaleString('fr-FR')} frigos localisés sur {filteredFrigos.length.toLocaleString('fr-FR')})
+              ({fmt(locatedCount)} frigos localisés sur {fmt(filteredFrigos.length)})
             </span>
           </h2>
+          {isMapTruncated && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              Affichage limité à {fmt(MAX_FRIGOS_MARKERS)} marqueurs sur {fmt(locatedCount)}
+            </span>
+          )}
         </div>
         <div ref={mapContainerRef} className="h-[400px] w-full rounded-xl z-0 overflow-hidden border border-slate-200" />
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100">
@@ -333,17 +368,35 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
 
       {/* Table Frigos */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <span>Liste des frigos</span>
-              <span className="text-xs font-normal text-slate-500">
-                ({filteredFrigos.length > 500 ? `500 premiers affichés sur ${filteredFrigos.length.toLocaleString('fr-FR')}` : filteredFrigos.length})
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                {fmt(filteredFrigos.length)} résultat{filteredFrigos.length > 1 ? 's' : ''}
               </span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Cliquez sur n'importe quel frigo pour ouvrir sa fiche détaillée d'inspection.
             </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <span>Afficher :</span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              aria-label="Nombre de frigos par page"
+              className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 font-semibold focus:outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value={200}>200</option>
+            </select>
           </div>
         </div>
 
@@ -366,9 +419,9 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredFrigos.slice(0, 500).map((f) => (
+                {paginatedFrigos.map((f, idx) => (
                   <tr
-                    key={f.serial}
+                    key={`${f.serial || 'frigo'}-${startIdx + idx}`}
                     onClick={() => setSelectedFrigo(f)}
                     className="hover:bg-blue-50/60 cursor-pointer transition"
                   >
@@ -416,9 +469,76 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
               </tbody>
             </table>
           ) : (
-            <p className="text-xs text-slate-400 py-6 text-center">Aucun frigo avec ces filtres.</p>
+            <div className="py-8 text-center bg-slate-50 rounded-xl space-y-2.5">
+              <p className="text-xs text-slate-500 font-medium">Aucun frigo avec ces filtres.</p>
+              {onResetFilters && (
+                <button
+                  type="button"
+                  onClick={onResetFilters}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Réinitialiser les filtres</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
+
+        {/* Barre de pagination */}
+        {totalPages > 1 && (
+          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2 text-xs">
+            <span className="text-slate-500 font-medium">
+              Page <strong>{safePage}</strong> sur <strong>{totalPages}</strong> ({fmt(startIdx + 1)} à {fmt(Math.min(startIdx + pageSize, filteredFrigos.length))} sur {fmt(filteredFrigos.length)})
+            </span>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCurrentPage(1)}
+                disabled={safePage === 1}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+                title="Première page"
+                aria-label="Première page"
+              >
+                <ChevronsLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage === 1}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Précédent</span>
+              </button>
+
+              <span className="px-3 py-1 font-mono font-bold text-blue-700 bg-blue-50 rounded-lg border border-blue-200">
+                {safePage} / {totalPages}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage >= totalPages}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+              >
+                <span>Suivant</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentPage(totalPages)}
+                disabled={safePage >= totalPages}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+                title="Dernière page"
+                aria-label="Dernière page"
+              >
+                <ChevronsRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Fiche Frigo Modal */}

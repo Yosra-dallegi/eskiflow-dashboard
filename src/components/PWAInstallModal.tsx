@@ -1,5 +1,5 @@
-import React from 'react';
-import { Smartphone, Download, X, CheckCircle2, Share2, PlusSquare, ExternalLink, ArrowRight } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { Smartphone, Download, X, CheckCircle2, Share2, ExternalLink } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallModalProps {
@@ -8,23 +8,41 @@ interface PWAInstallModalProps {
 }
 
 export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ isOpen, onClose }) => {
-  const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const currentUrl = typeof window !== 'undefined' ? window.location.href : 'https://ais-pre-7txf63r52tnth46mebpruh-689355535357.europe-west1.run.app';
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : 'https://eskiflow-dashboard.onrender.com';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pwa-modal-title"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-blue-700 via-indigo-700 to-sky-700 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center border border-white/20">
+        <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-blue-700 via-indigo-700 to-sky-700 text-white flex items-center justify-between gap-3 flex-wrap shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center border border-white/20 shrink-0">
               <Smartphone className="w-5 h-5 text-sky-200" />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h3 id="pwa-modal-title" className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
                 <span>Installation sur Smartphone</span>
                 <span className="text-[10px] uppercase font-bold bg-white/20 px-2 py-0.5 rounded-full text-sky-100">
                   Android & iPhone
@@ -36,15 +54,17 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ isOpen, onClos
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer"
+            aria-label="Fermer la fenêtre d'installation"
+            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-700">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-xs text-slate-700">
           {/* Status déjà installé */}
           {isInstalled && (
             <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 flex items-center gap-3">
@@ -57,7 +77,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ isOpen, onClos
 
           {/* Option 1: Bouton 1-clic direct (PWA / Chrome) */}
           <div className="bg-gradient-to-br from-blue-50 to-indigo-50/60 border border-blue-200 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="font-bold text-blue-900 text-sm flex items-center gap-1.5">
                 <Download className="w-4 h-4 text-blue-600" />
                 Méthode 1 : Installation directe (Recommandée)
@@ -67,11 +87,12 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ isOpen, onClos
               </span>
             </div>
             <p className="text-slate-600 leading-relaxed">
-              Pas besoin de télécharger un gros fichier .APK ni d'autoriser les sources inconnues. En ouvrant le lien sur votre navigateur mobile (Chrome sur Android ou Safari sur iPhone) :
+              Pas besoin de télécharger un fichier .APK ni d'autoriser les sources inconnues. En ouvrant le lien sur votre navigateur mobile (Chrome sur Android ou Safari sur iPhone) :
             </p>
 
             {isInstallable ? (
               <button
+                type="button"
                 onClick={async () => {
                   const ok = await install();
                   if (ok) onClose();
@@ -112,7 +133,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ isOpen, onClos
             <div className="flex items-center justify-between">
               <span className="font-bold text-slate-800 text-sm flex items-center gap-1.5">
                 <Smartphone className="w-4 h-4 text-slate-600" />
-                Méthode 2 : Vous voulez un vrai fichier .APK ?
+                Méthode 2 : Générer un package .APK Android
               </span>
             </div>
             <p className="text-slate-600 leading-relaxed">
@@ -144,11 +165,12 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ isOpen, onClos
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200/80 flex items-center justify-between">
+        <div className="px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200/80 flex items-center justify-between gap-2 flex-wrap shrink-0">
           <span className="text-[11px] text-slate-500">
             Compatible Android (Chrome, Samsung Internet) et iOS (Safari)
           </span>
           <button
+            type="button"
             onClick={onClose}
             className="px-4 py-1.5 text-xs font-semibold text-slate-700 bg-slate-200/80 hover:bg-slate-300 rounded-xl transition cursor-pointer"
           >

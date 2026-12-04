@@ -3,7 +3,7 @@ import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface SidebarProps {
   activeTab: 'pOverview' | 'pFrigos' | 'pVisites';
-  
+
   // Overview filters (Multi-select)
   filterChefs: string[];
   setFilterChefs: (v: string[]) => void;
@@ -12,22 +12,22 @@ interface SidebarProps {
   filterSuperviseurs: string[];
   setFilterSuperviseurs: (v: string[]) => void;
   uniqueSuperviseurs: string[];
-  
+
   filterCdrs: string[];
   setFilterCdrs: (v: string[]) => void;
   uniqueCdrs: string[];
-  
+
   filterTitres: string[];
   setFilterTitres: (v: string[]) => void;
   uniqueTitres: string[];
-  
+
   filterEtats: string[];
   setFilterEtats: (v: string[]) => void;
-  
+
   filterDemandeurs: string[];
   setFilterDemandeurs: (v: string[]) => void;
   uniqueDemandeurs: string[];
-  
+
   filterFid: string;
   setFilterFid: (v: string) => void;
   filterFrom: string;
@@ -45,42 +45,42 @@ interface SidebarProps {
   // Frigos filters (Multi-select)
   zSerial: string;
   setZSerial: (v: string) => void;
-  
+
   zStatuts: string[];
   setZStatuts: (v: string[]) => void;
   uniqueFrzStatuts: string[];
-  
+
   zAnnees: string[];
   setZAnnees: (v: string[]) => void;
   uniqueFrzAnnees: string[];
-  
+
   zContrats: string[];
   setZContrats: (v: string[]) => void;
   uniqueFrzContrats: string[];
-  
+
   zReps: string[];
   setZReps: (v: string[]) => void;
   uniqueFrzReps: string[];
-  
+
   zSups: string[];
   setZSups: (v: string[]) => void;
   uniqueFrzSups: string[];
-  
+
   zChefs: string[];
   setZChefs: (v: string[]) => void;
   uniqueFrzChefs: string[];
-  
+
   zRisques: string[];
   setZRisques: (v: string[]) => void;
   uniqueFrzRisques: string[];
-  
+
   zActions: string[];
   setZActions: (v: string[]) => void;
   uniqueFrzActions: string[];
-  
+
   onResetFrigos: () => void;
 
-  // Visites Confidentielles filters (Nude & contour foncé)
+  // Visites Confidentielles filters (Thème sombre)
   vDateFrom?: string;
   setVDateFrom?: (v: string) => void;
   vDateTo?: string;
@@ -112,7 +112,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
-  
+
   filterChefs,
   setFilterChefs,
   uniqueChefs,
@@ -203,6 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isVisitesMode = activeTab === 'pVisites';
   return (
     <aside
+      aria-label="Filtres latéraux"
       className={
         isVisitesMode
           ? "bg-[#0B0F17] rounded-2xl p-4 border border-slate-800/90 shadow-lg flex flex-col gap-4 text-slate-200 font-['Inter',sans-serif]"
@@ -270,8 +271,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
 
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Programme Fidélité</label>
+            <label htmlFor="filter-fidelite" className="text-xs font-semibold text-slate-700 block">
+              Programme Fidélité
+            </label>
             <select
+              id="filter-fidelite"
               value={filterFid}
               onChange={(e) => setFilterFid(e.target.value)}
               className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-blue-500 focus:bg-white cursor-pointer"
@@ -283,16 +287,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Échéance du / au</label>
+            <span className="text-xs font-semibold text-slate-700 block">Échéance du / au</span>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
+                aria-label="Date d'échéance de début"
                 value={filterFrom}
                 onChange={(e) => setFilterFrom(e.target.value)}
                 className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-blue-500 focus:bg-white"
               />
               <input
                 type="date"
+                aria-label="Date d'échéance de fin"
                 value={filterTo}
                 onChange={(e) => setFilterTo(e.target.value)}
                 className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-blue-500 focus:bg-white"
@@ -301,10 +307,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">CA 2026 min / max (TND)</label>
+            <span className="text-xs font-semibold text-slate-700 block">CA 2026 min / max (TND)</span>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="number"
+                aria-label="CA 2026 minimum (TND)"
                 placeholder="Min"
                 value={filterCaMin}
                 onChange={(e) => setFilterCaMin(e.target.value)}
@@ -312,6 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
               <input
                 type="number"
+                aria-label="CA 2026 maximum (TND)"
                 placeholder="Max"
                 value={filterCaMax}
                 onChange={(e) => setFilterCaMax(e.target.value)}
@@ -321,8 +329,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Recherche libre</label>
+            <label htmlFor="filter-tasks-search" className="text-xs font-semibold text-slate-700 block">
+              Recherche libre
+            </label>
             <input
+              id="filter-tasks-search"
               type="text"
               placeholder="Code, client, mot-clé…"
               value={filterSearch}
@@ -332,6 +343,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onResetOverview}
             className="w-full mt-2 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
           >
@@ -352,16 +364,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </div>
 
-          <label className="flex flex-col text-xs font-medium text-slate-500 gap-1">
-            <span className="font-semibold text-slate-700">SERIALNUMBER</span>
+          <div className="flex flex-col text-xs font-medium text-slate-500 gap-1">
+            <label htmlFor="filter-frigo-serial" className="font-semibold text-slate-700">
+              N° de série
+            </label>
             <input
+              id="filter-frigo-serial"
               type="text"
               placeholder="Rechercher un n° de série…"
               value={zSerial}
               onChange={(e) => setZSerial(e.target.value)}
               className="text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-blue-500 focus:bg-white"
             />
-          </label>
+          </div>
 
           <MultiSelectFilter
             label="Chef de zone"
@@ -428,6 +443,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
 
           <button
+            type="button"
             onClick={onResetFrigos}
             className="w-full mt-2 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
           >
@@ -449,8 +465,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-300">Recherche libre</label>
+            <label htmlFor="filter-visites-search" className="text-xs font-medium text-slate-300 block">
+              Recherche libre
+            </label>
             <input
+              id="filter-visites-search"
               type="text"
               placeholder="Code, client, visiteur…"
               value={vSearch}
@@ -460,16 +479,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-300">Période visites (du / au)</label>
+            <span className="text-xs font-medium text-slate-300 block">Période visites (du / au)</span>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
+                aria-label="Date de visite de début"
                 value={vDateFrom}
                 onChange={(e) => setVDateFrom(e.target.value)}
                 className="w-full text-xs text-slate-100 bg-[#141A24] border border-slate-800 rounded-lg p-2 focus:outline-none focus:border-emerald-500 [color-scheme:dark]"
               />
               <input
                 type="date"
+                aria-label="Date de visite de fin"
                 value={vDateTo}
                 onChange={(e) => setVDateTo(e.target.value)}
                 className="w-full text-xs text-slate-100 bg-[#141A24] border border-slate-800 rounded-lg p-2 focus:outline-none focus:border-emerald-500 [color-scheme:dark]"
@@ -488,7 +509,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ]}
             selectedValues={vConformites}
             onChange={setVConformites}
-            nudeTheme
+            darkTheme
           />
 
           <MultiSelectFilter
@@ -497,7 +518,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             options={uniqueVisVisiteurs}
             selectedValues={vVisiteurs}
             onChange={setVVisiteurs}
-            nudeTheme
+            darkTheme
           />
 
           <MultiSelectFilter
@@ -506,7 +527,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             options={uniqueVisChefs}
             selectedValues={vChefs}
             onChange={setVChefs}
-            nudeTheme
+            darkTheme
           />
 
           <MultiSelectFilter
@@ -515,7 +536,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             options={uniqueVisCdrs}
             selectedValues={vCdrs}
             onChange={setVCdrs}
-            nudeTheme
+            darkTheme
           />
 
           <MultiSelectFilter
@@ -524,7 +545,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             options={uniqueVisReps}
             selectedValues={vReps}
             onChange={setVReps}
-            nudeTheme
+            darkTheme
           />
 
           <MultiSelectFilter
@@ -533,7 +554,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             options={uniqueVisStatutsClient}
             selectedValues={vStatutsClient}
             onChange={setVStatutsClient}
-            nudeTheme
+            darkTheme
           />
 
           <MultiSelectFilter
@@ -542,10 +563,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             options={uniqueVisClasses}
             selectedValues={vClasses}
             onChange={setVClasses}
-            nudeTheme
+            darkTheme
           />
 
           <button
+            type="button"
             onClick={onResetVisites}
             className="w-full mt-2 py-2 text-xs font-semibold text-slate-200 bg-[#141A24] hover:bg-slate-800 rounded-xl border border-slate-700 transition cursor-pointer"
           >

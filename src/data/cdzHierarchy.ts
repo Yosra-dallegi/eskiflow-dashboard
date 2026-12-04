@@ -170,8 +170,8 @@ export const CDZ_LIST: CdzProfile[] = [
   },
   {
     email: 'debeghi.lotfi@vilavi.tn',
-    name: 'Dabeghi lotfi',
-    aliases: ['Dabeghi lotfi', 'DABEGHI LOTFI', 'LOTFI DEBEGHI', 'debeghi lotfi'],
+    name: 'DABEGHI LOTFI',
+    aliases: ['DABEGHI LOTFI', 'LOTFI DABEGHI', 'LOTFI DEBEGHI', 'DEBEGHI LOTFI', 'Dabeghi lotfi', 'debeghi lotfi'],
     teamEmails: [
       'debeghi.lotfi@vilavi.tn',
       'mohamed.rebah@vilavi.tn',
@@ -188,7 +188,7 @@ export const CDZ_LIST: CdzProfile[] = [
       { code: 'PRV13', nom: 'Ben Mansour Maher' }
     ],
     members: [
-      { email: 'debeghi.lotfi@vilavi.tn', nom: 'Dabeghi lotfi', role: 'CDZ', codePrv: '' },
+      { email: 'debeghi.lotfi@vilavi.tn', nom: 'DABEGHI LOTFI', role: 'CDZ', codePrv: '' },
       { email: 'mohamed.rebah@vilavi.tn', nom: 'REBAH MOHAMED', role: 'SUP', codePrv: '' },
       { email: 'maher.benmansour@vilavi.tn', nom: 'BEN MANSOUR MAHER', role: 'SUP', codePrv: 'PRV13' }
     ]
@@ -243,7 +243,7 @@ export const EMAIL_TO_NAME: Record<string, string> = {
   'maher.ayeb@vilavi.tn': 'MAHER AYEB',
   'ahmed.amara@vilavi.tn': 'AMARA MOHAMED AHMED',
   'hamza.miled@vilavi.tn': 'MILED HAMZA',
-  'debeghi.lotfi@vilavi.tn': 'Dabeghi lotfi',
+  'debeghi.lotfi@vilavi.tn': 'DABEGHI LOTFI',
   'mohamed.rebah@vilavi.tn': 'REBAH MOHAMED',
   'maher.benmansour@vilavi.tn': 'BEN MANSOUR MAHER',
   'abdelmajid.chouchene@vilavi.tn': 'CHOUCHENE ABDELMAJID',
@@ -351,9 +351,17 @@ export const SUPERVISOR_TO_CDZ: Record<string, { cdzEmail: string; cdzName: stri
 export function getCdzForSupervisor(supervisorOrChef?: string): { cdzEmail: string; cdzName: string } | undefined {
   if (!supervisorOrChef) return undefined;
   const s = supervisorOrChef.trim().toUpperCase();
+  if (!s) return undefined;
   if (SUPERVISOR_TO_CDZ[s]) return SUPERVISOR_TO_CDZ[s];
+  const sNoParens = s.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (SUPERVISOR_TO_CDZ[sNoParens]) return SUPERVISOR_TO_CDZ[sNoParens];
+  const sTokens = new Set(sNoParens.split(/[\s,;\/\-_]+/).filter((t) => t.length > 0 && t !== 'BIS'));
   for (const [key, val] of Object.entries(SUPERVISOR_TO_CDZ)) {
-    if (s === key || s.includes(key) || key.includes(s)) return val;
+    if (s === key || sNoParens === key) return val;
+    const keyTokens = key.replace(/\([^)]*\)/g, ' ').split(/[\s,;\/\-_]+/).filter((t) => t.length > 0 && t !== 'BIS');
+    if (keyTokens.length >= 2 && keyTokens.every((t) => sTokens.has(t))) {
+      return val;
+    }
   }
   return undefined;
 }
@@ -408,7 +416,7 @@ export const ALL_COLLABORATORS: Collaborateur[] = [
   { email: 'fahmi.soudani@vilavi.tn', nom: 'SOUDANI FAHMI', role: 'CDZ' },
   { email: 'tarak.boukottaya@vilavi.tn', nom: 'BOUKOTTAYA TAREK', role: 'CDZ' },
   { email: 'sami.ez@vilavi.tn', nom: 'EZZAR SAMI', role: 'CDZ' },
-  { email: 'debeghi.lotfi@vilavi.tn', nom: 'Dabeghi lotfi', role: 'CDZ' },
+  { email: 'debeghi.lotfi@vilavi.tn', nom: 'DABEGHI LOTFI', role: 'CDZ' },
   { email: 'abdelmajid.chouchene@vilavi.tn', nom: 'CHOUCHENE ABDELMAJID', role: 'CDZ' },
 
   // Superviseurs et comptes BIS
@@ -539,26 +547,88 @@ export const DEFAULT_MANAGERS: ManagerUser[] = [
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Manager Opérations' }
 ];
 
+const ADMIN_EMAILS_SET = new Set(['yosra.dallegi@vilavi.tn', 'yosra.dallgi@vilavi.tn']);
+
+function hasOwnPerm(
+  customPermissions: Record<string, CdzPermissions> | undefined,
+  emailLower: string
+): CdzPermissions | undefined {
+  if (!customPermissions || !Object.prototype.hasOwnProperty.call(customPermissions, emailLower)) {
+    return undefined;
+  }
+  return customPermissions[emailLower];
+}
+
+function normalizeIdentityText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenizeIdentity(s: string): string[] {
+  return normalizeIdentityText(s)
+    .replace(/\([^)]*\)/g, ' ')
+    .split(/[\s,;\/\-_]+/)
+    .filter((t) => t.length > 0 && t !== 'bis');
+}
+
+function matchesIdentityStrict(
+  fieldVal: string | undefined,
+  emailLower: string,
+  variants: string[]
+): boolean {
+  if (!fieldVal) return false;
+  const normField = normalizeIdentityText(fieldVal);
+  if (!normField) return false;
+  if (normField === emailLower) return true;
+
+  const normWithoutParens = normalizeIdentityText(fieldVal.replace(/\([^)]*\)/g, ' '));
+  const fieldTokens = new Set(tokenizeIdentity(fieldVal));
+
+  for (const rawVar of variants) {
+    const normVar = normalizeIdentityText(rawVar);
+    if (!normVar) continue;
+    if (normField === normVar || normWithoutParens === normVar) return true;
+
+    const varTokens = tokenizeIdentity(rawVar);
+    if (varTokens.length >= 2) {
+      if (varTokens.every((t) => fieldTokens.has(t))) return true;
+    } else if (varTokens.length === 1 && varTokens[0].length >= 4) {
+      if (fieldTokens.has(varTokens[0])) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Vérifie si une adresse email est formellement autorisée à accéder à l'application
+ * Vérifie si une adresse email est formellement autorisée à accéder à l'application (fail-closed)
  */
-export function isUserAuthorized(email: string, managersList?: ManagerUser[]): boolean {
+export function isUserAuthorized(
+  email: string,
+  managersList?: ManagerUser[],
+  customPermissions?: Record<string, CdzPermissions>
+): boolean {
   if (!email) return false;
   const em = email.trim().toLowerCase();
-  if (em === 'manager') return true;
+  if (!em || em === 'manager') return false;
+  if (ADMIN_EMAILS_SET.has(em)) return true;
   const managers = (managersList || DEFAULT_MANAGERS).map((m) => m.email.toLowerCase());
   if (managers.includes(em)) return true;
   if (CDZ_LIST.some((c) => c.email.toLowerCase() === em)) return true;
+  if (SUPERVISOR_PROFILES.some((s) => s.email.toLowerCase() === em)) return true;
   if (ALL_COLLABORATORS.some((c) => c.email.toLowerCase() === em)) return true;
-  // Tout utilisateur arrivant avec un email valide est autorisé (pour les liens magiques AppSheet)
-  return em.includes('@');
+  if (hasOwnPerm(customPermissions, em)) return true;
+  return false;
 }
 
 /**
  * Retourne le profil CDZ correspondant si l'email est un Chef de Zone
  */
 export function getCdzProfile(accessMode: string): CdzProfile | null {
-  if (!accessMode || accessMode === 'MANAGER') return null;
+  if (!accessMode || accessMode.trim().toUpperCase() === 'MANAGER') return null;
   const em = accessMode.trim().toLowerCase();
   return CDZ_LIST.find((c) => c.email.toLowerCase() === em) || null;
 }
@@ -571,16 +641,19 @@ export function getAuthorizedTeamEmails(
   customPermissions?: Record<string, CdzPermissions>,
   managerEmails?: string[]
 ): string[] | null {
-  if (!accessMode || accessMode === 'MANAGER') return null;
-  const email = accessMode.toLowerCase();
+  if (!accessMode || accessMode.trim().toUpperCase() === 'MANAGER') return [];
+  const email = accessMode.trim().toLowerCase();
+
+  const userPerm = hasOwnPerm(customPermissions, email);
+  if (userPerm?.isGlobalManager === true) return null;
 
   const effectiveManagers = (managerEmails || DEFAULT_MANAGERS.map((m) => m.email)).map((e) => e.toLowerCase());
-  if (effectiveManagers.includes(email)) {
+  if (effectiveManagers.includes(email) && (!userPerm || userPerm.isGlobalManager !== false)) {
     return null; // Accès total Managers
   }
 
-  if (customPermissions && customPermissions[email]) {
-    return customPermissions[email].allowedTeamEmails;
+  if (userPerm) {
+    return userPerm.allowedTeamEmails;
   }
 
   if (DEFAULT_CDZ_PERMISSIONS[email]) {
@@ -588,11 +661,17 @@ export function getAuthorizedTeamEmails(
   }
 
   const cdz = CDZ_LIST.find((c) => c.email.toLowerCase() === email);
-  return cdz ? cdz.teamEmails : [email];
+  if (cdz) return cdz.teamEmails;
+
+  if (SUPERVISOR_PROFILES.some((s) => s.email.toLowerCase() === email) || ALL_COLLABORATORS.some((c) => c.email.toLowerCase() === email)) {
+    return [email];
+  }
+
+  return [];
 }
 
 /**
- * Vérifie si un module est autorisé pour un profil donné
+ * Vérifie si un module est autorisé pour un profil donné (fail-closed)
  */
 export function isModuleAllowed(
   moduleKey: ModuleKey,
@@ -600,18 +679,18 @@ export function isModuleAllowed(
   customPermissions?: Record<string, CdzPermissions>,
   managerEmails?: string[]
 ): boolean {
-  // Le module Visite Client est strictement réservé aux 3 comptes confidentiels
+  // Le module Visite Client est strictement réservé aux comptes confidentiels
   if (moduleKey === 'pVisites') {
     return isVisitesConfidentialAuthorized(accessMode);
   }
-  if (!accessMode || accessMode === 'MANAGER') return true;
-  const email = accessMode.toLowerCase();
+  if (!accessMode || accessMode.trim().toUpperCase() === 'MANAGER') return false;
+  const email = accessMode.trim().toLowerCase();
 
   // Admin exclusif
-  if (email === 'yosra.dallegi@vilavi.tn' || email === 'yosra.dallgi@vilavi.tn') return true;
+  if (ADMIN_EMAILS_SET.has(email)) return true;
 
   // 1. Permissions explicites (personnalisées ou par défaut)
-  const userPerm = customPermissions?.[email] || DEFAULT_CDZ_PERMISSIONS[email];
+  const userPerm = hasOwnPerm(customPermissions, email) || DEFAULT_CDZ_PERMISSIONS[email];
   if (userPerm?.allowedModules && Array.isArray(userPerm.allowedModules)) {
     return userPerm.allowedModules.includes(moduleKey);
   }
@@ -622,10 +701,14 @@ export function isModuleAllowed(
     return true;
   }
 
-  // 3. Permissions CDZ par défaut
-  const perms = DEFAULT_CDZ_PERMISSIONS[email];
-  if (!perms) return true;
-  return perms.allowedModules.includes(moduleKey);
+  // 3. Collaborateurs / CDZ / Superviseurs connus sans restriction personnalisée
+  const isKnown =
+    CDZ_LIST.some((c) => c.email.toLowerCase() === email) ||
+    SUPERVISOR_PROFILES.some((s) => s.email.toLowerCase() === email) ||
+    ALL_COLLABORATORS.some((c) => c.email.toLowerCase() === email);
+
+  if (!isKnown) return false;
+  return moduleKey === 'pOverview' || moduleKey === 'pFrigos';
 }
 
 /**
@@ -637,15 +720,15 @@ export function isVisitorVisible(
   customPermissions?: Record<string, CdzPermissions>,
   managerEmails?: string[]
 ): boolean {
-  if (!accessMode || accessMode === 'MANAGER') return true;
+  if (!accessMode || accessMode.trim().toUpperCase() === 'MANAGER') return false;
   const authorized = getAuthorizedTeamEmails(accessMode, customPermissions, managerEmails);
-  if (!authorized) return true;
+  if (authorized === null) return true;
   return authorized.map((e) => e.toLowerCase()).includes(visitorEmail.trim().toLowerCase());
 }
 
 /**
  * Filtre de sécurité universel : vérifie si un enregistrement appartient au périmètre autorisé
- * Fonctionne pour les CDZ, Superviseurs, Managers et NOUVEAUX utilisateurs créés.
+ * Fonctionne pour les CDZ, Superviseurs, Managers et utilisateurs personnalisés (fail-closed).
  */
 export function isRecordAuthorizedForCdz(
   record: {
@@ -664,14 +747,14 @@ export function isRecordAuthorizedForCdz(
   customPermissions?: Record<string, CdzPermissions>,
   managerEmails?: string[]
 ): boolean {
-  if (!accessMode || accessMode === 'MANAGER') return true;
+  if (!accessMode || accessMode.trim().toUpperCase() === 'MANAGER') return false;
   const em = accessMode.trim().toLowerCase();
 
   // 1. Admin : visibilité totale à 360°
-  if (em === 'yosra.dallegi@vilavi.tn' || em === 'yosra.dallgi@vilavi.tn') return true;
+  if (ADMIN_EMAILS_SET.has(em)) return true;
 
   // 2. Vérifier si l'utilisateur a des permissions explicites avec accès 360°
-  const userPerm = customPermissions?.[em];
+  const userPerm = hasOwnPerm(customPermissions, em);
   if (userPerm?.isGlobalManager === true) {
     return true;
   }
@@ -682,26 +765,31 @@ export function isRecordAuthorizedForCdz(
     return true;
   }
 
-  // 4. Déterminer les emails d'équipe / collaborateurs autorisés
-  const allowedEmails = userPerm?.allowedTeamEmails || DEFAULT_CDZ_PERMISSIONS[em]?.allowedTeamEmails;
+  // Fail-closed pour tout utilisateur inconnu
   const cdz = CDZ_LIST.find((c) => c.email.toLowerCase() === em);
   const supProfile = getSupervisorProfile(em);
+  const isCollab = ALL_COLLABORATORS.some((c) => c.email.toLowerCase() === em);
+  if (!userPerm && !DEFAULT_CDZ_PERMISSIONS[em] && !cdz && !supProfile && !isCollab) {
+    return false;
+  }
 
-  // 4.bis : Si c'est un Superviseur (SUP), restreindre à son périmètre CDZ
+  // 4. Déterminer les emails d'équipe / collaborateurs autorisés
+  const allowedEmails = userPerm?.allowedTeamEmails || DEFAULT_CDZ_PERMISSIONS[em]?.allowedTeamEmails;
+
+  // 4.bis : Si c'est un Superviseur (SUP), restreindre strictement à ses propres enregistrements (PAS à tout le chefZone)
   if (supProfile && (!allowedEmails || allowedEmails.length === 0)) {
     const supVariants = [
       em,
-      supProfile.nom.toLowerCase(),
-      ...supProfile.nomVariants.map((v) => v.toLowerCase())
+      supProfile.nom,
+      ...supProfile.nomVariants
     ];
-    const cdzNameLower = supProfile.cdzName.toLowerCase();
 
     // Trouver les membres ou PRV associés à ce superviseur
     CDZ_LIST.forEach((c) => {
       c.members.forEach((m) => {
         if (m.email.toLowerCase() === em) {
-          supVariants.push(m.nom.toLowerCase());
-          if (m.codePrv) supVariants.push(m.codePrv.toLowerCase());
+          supVariants.push(m.nom);
+          if (m.codePrv) supVariants.push(m.codePrv);
         }
       });
     });
@@ -709,35 +797,17 @@ export function isRecordAuthorizedForCdz(
     // 1. Frigos : rattachement direct par email du superviseur
     if (record.emailSup && record.emailSup.trim().toLowerCase() === em) return true;
 
-    // 2. Tâche appartenant à la zone CDZ du superviseur (par chefZone)
-    if (record.chefZone) {
-      const cz = record.chefZone.trim().toLowerCase();
-      if (cz === cdzNameLower || cz.includes(cdzNameLower) || cdzNameLower.includes(cz)) return true;
-      // Vérifier via la table SUPERVISOR_TO_CDZ
-      const match = getCdzForSupervisor(record.chefZone);
-      if (match && match.cdzEmail.toLowerCase() === supProfile.cdzEmail.toLowerCase()) return true;
-    }
-
-    // 3. Périmètre sectoriel du superviseur (colonne superviseur)
-    if (record.superviseur) {
-      const sup = record.superviseur.trim().toLowerCase();
-      if (supVariants.some((v) => sup.includes(v) || v.includes(sup))) return true;
-    }
-
-    // 4. Tâches réalisées par ce superviseur (colonne realisePar)
-    if (record.realisePar) {
-      const rp = record.realisePar.trim().toLowerCase();
-      if (rp === em || supVariants.some((v) => rp.includes(v) || v.includes(rp))) return true;
-    }
-
-    // 5. Tâches créées par le superviseur lui-même
-    if (record.demandeur) {
-      const dem = record.demandeur.trim().toLowerCase();
-      if (dem === em || supVariants.some((v) => dem.includes(v) || v.includes(dem))) return true;
-    }
-
-    // 6. Visiteur email direct
+    // 2. Visiteur email direct
     if (record.visiteurEmail && record.visiteurEmail.trim().toLowerCase() === em) return true;
+
+    // 3. Périmètre sectoriel du superviseur (colonne superviseur, correspondance exacte/token)
+    if (matchesIdentityStrict(record.superviseur, em, supVariants)) return true;
+
+    // 4. Tâches réalisées par ce superviseur (colonne realisePar, correspondance exacte/token)
+    if (matchesIdentityStrict(record.realisePar, em, supVariants)) return true;
+
+    // 5. Tâches créées par le superviseur lui-même (colonne demandeur, correspondance exacte/token)
+    if (matchesIdentityStrict(record.demandeur, em, supVariants)) return true;
 
     return false;
   }

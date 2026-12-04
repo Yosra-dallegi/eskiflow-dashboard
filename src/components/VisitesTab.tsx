@@ -1,5 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Chart as ChartJS, registerables } from 'chart.js';
+import {
+  Chart as ChartJS,
+  BarController,
+  BarElement,
+  DoughnutController,
+  ArcElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+  Legend
+} from 'chart.js';
 import L from 'leaflet';
 import {
   Lock,
@@ -24,8 +34,18 @@ import {
 import { VisiteData, VisiteClientRow, VisiteItem } from '../types/task';
 import { getCdzForSupervisor, EMAIL_TO_NAME } from '../data/cdzHierarchy';
 import { exportVisitesReconciliationExcel } from '../services/exportService';
+import { escapeHtml, fmt, pct, frDate } from '../utils/helpers';
 
-ChartJS.register(...registerables);
+ChartJS.register(
+  BarController,
+  BarElement,
+  DoughnutController,
+  ArcElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+  Legend
+);
 
 interface VisitesTabProps {
   visiteData: VisiteData;
@@ -55,9 +75,9 @@ const PALETTE = {
   blue: '#3B82F6'
 };
 
-const fmt = (n: number) => Math.round(n || 0).toLocaleString('fr-FR');
-const pct = (a: number, b: number) => (b ? Math.round((a * 100) / b) : 0);
-const frDate = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10).split('-').reverse().join('/') : s || '—');
+const CHART_FONT_FAMILY = "'Inter', system-ui, sans-serif";
+const MAX_VISITE_CLIENT_MARKERS = 1800;
+const MAX_VISITE_POINT_MARKERS = 1500;
 
 function resolveVisitorDisplayName(email: string, fallbackName?: string): string {
   const lower = (email || '').trim().toLowerCase();
@@ -478,146 +498,255 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
     };
   }, [filteredRows]);
 
-  // 6. Rendu des Graphiques (Palette Fintech / SaaS épurée)
+  // 6. Rendu des Graphiques (Palette Fintech / SaaS épurée — mise à jour incrémentale)
   useEffect(() => {
-    ChartJS.defaults.font.family = "'Inter', system-ui, sans-serif";
-
+    const gpsData = [metrics.totalSurSite, metrics.totalHorsZone, metrics.totalNonSpec];
     if (chartGpsRef.current) {
-      if (chartGpsInst.current) chartGpsInst.current.destroy();
-      chartGpsInst.current = new ChartJS(chartGpsRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: ['Sur site (Conforme)', 'Hors zone', 'Non spécifié'],
-          datasets: [
-            {
-              data: [metrics.totalSurSite, metrics.totalHorsZone, metrics.totalNonSpec],
-              backgroundColor: [PALETTE.ok, PALETTE.ko, PALETTE.partial],
-              borderColor: '#ffffff',
-              borderWidth: 2
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          cutout: '70%',
-          plugins: {
-            legend: {
-              position: 'bottom',
-              labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, padding: 14, usePointStyle: true }
+      if (chartGpsInst.current && chartGpsInst.current.canvas === chartGpsRef.current) {
+        chartGpsInst.current.data.datasets[0].data = gpsData;
+        chartGpsInst.current.update('none');
+      } else {
+        chartGpsInst.current?.destroy();
+        chartGpsInst.current = new ChartJS(chartGpsRef.current, {
+          type: 'doughnut',
+          data: {
+            labels: ['Sur site (Conforme)', 'Hors zone', 'Non spécifié'],
+            datasets: [
+              {
+                data: gpsData,
+                backgroundColor: [PALETTE.ok, PALETTE.ko, PALETTE.partial],
+                borderColor: '#ffffff',
+                borderWidth: 2
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '70%',
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: {
+                  color: PALETTE.text,
+                  font: { family: CHART_FONT_FAMILY, size: 11, weight: 'bold' },
+                  boxWidth: 10,
+                  padding: 14,
+                  usePointStyle: true
+                }
+              }
             }
           }
-        }
-      });
+        });
+      }
     }
 
+    const confData = [
+      metrics.clientsConformes,
+      metrics.clientsPartiels,
+      metrics.clientsNonConformes,
+      metrics.clientsNonVisites
+    ];
     if (chartConfRef.current) {
-      if (chartConfInst.current) chartConfInst.current.destroy();
-      chartConfInst.current = new ChartJS(chartConfRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: ['Conforme 100%', 'Partiel', 'Hors zone', 'Non visités'],
-          datasets: [
-            {
-              data: [
-                metrics.clientsConformes,
-                metrics.clientsPartiels,
-                metrics.clientsNonConformes,
-                metrics.clientsNonVisites
-              ],
-              backgroundColor: [PALETTE.ok, PALETTE.partial, PALETTE.ko, '#CBD5E1'],
-              borderColor: '#ffffff',
-              borderWidth: 2
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          cutout: '70%',
-          plugins: {
-            legend: {
-              position: 'bottom',
-              labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, padding: 12, usePointStyle: true }
+      if (chartConfInst.current && chartConfInst.current.canvas === chartConfRef.current) {
+        chartConfInst.current.data.datasets[0].data = confData;
+        chartConfInst.current.update('none');
+      } else {
+        chartConfInst.current?.destroy();
+        chartConfInst.current = new ChartJS(chartConfRef.current, {
+          type: 'doughnut',
+          data: {
+            labels: ['Conforme 100%', 'Partiel', 'Hors zone', 'Non visités'],
+            datasets: [
+              {
+                data: confData,
+                backgroundColor: [PALETTE.ok, PALETTE.partial, PALETTE.ko, '#CBD5E1'],
+                borderColor: '#ffffff',
+                borderWidth: 2
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '70%',
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: {
+                  color: PALETTE.text,
+                  font: { family: CHART_FONT_FAMILY, size: 11, weight: 'bold' },
+                  boxWidth: 10,
+                  padding: 12,
+                  usePointStyle: true
+                }
+              }
             }
           }
-        }
-      });
+        });
+      }
     }
 
+    const topVis = metrics.byVisitor.slice(0, 12);
+    const visLabels = topVis.map((v) => v.nom);
+    const visDatasets = [
+      {
+        label: 'Sur site',
+        data: topVis.map((v) => v.surSite),
+        backgroundColor: PALETTE.ok,
+        borderRadius: 4
+      },
+      {
+        label: 'Hors zone',
+        data: topVis.map((v) => v.horsZone),
+        backgroundColor: PALETTE.ko,
+        borderRadius: 4
+      }
+    ];
     if (chartVisitorRef.current) {
-      if (chartVisitorInst.current) chartVisitorInst.current.destroy();
-      const topVis = metrics.byVisitor.slice(0, 12);
-      chartVisitorInst.current = new ChartJS(chartVisitorRef.current, {
-        type: 'bar',
-        data: {
-          labels: topVis.map((v) => v.nom),
-          datasets: [
-            {
-              label: 'Sur site',
-              data: topVis.map((v) => v.surSite),
-              backgroundColor: PALETTE.ok,
-              borderRadius: 4
+      if (chartVisitorInst.current && chartVisitorInst.current.canvas === chartVisitorRef.current) {
+        chartVisitorInst.current.data.labels = visLabels;
+        chartVisitorInst.current.data.datasets = visDatasets;
+        chartVisitorInst.current.update('none');
+      } else {
+        chartVisitorInst.current?.destroy();
+        chartVisitorInst.current = new ChartJS(chartVisitorRef.current, {
+          type: 'bar',
+          data: { labels: visLabels, datasets: visDatasets },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: {
+                stacked: true,
+                grid: { color: '#F1F5F9' },
+                ticks: { color: PALETTE.muted, font: { family: CHART_FONT_FAMILY, size: 10 } }
+              },
+              y: {
+                stacked: true,
+                grid: { display: false },
+                ticks: { color: PALETTE.text, font: { family: CHART_FONT_FAMILY, size: 11, weight: 'bold' } }
+              }
             },
-            {
-              label: 'Hors zone',
-              data: topVis.map((v) => v.horsZone),
-              backgroundColor: PALETTE.ko,
-              borderRadius: 4
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: {
+                  color: PALETTE.text,
+                  font: { family: CHART_FONT_FAMILY, size: 11, weight: 'bold' },
+                  boxWidth: 10,
+                  usePointStyle: true
+                }
+              }
             }
-          ]
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            x: { stacked: true, grid: { color: '#F1F5F9' }, ticks: { color: PALETTE.muted, font: { size: 10 } } },
-            y: { stacked: true, grid: { display: false }, ticks: { color: PALETTE.text, font: { size: 11, weight: 'bold' } } }
-          },
-          plugins: {
-            legend: { position: 'bottom', labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, usePointStyle: true } }
           }
-        }
-      });
+        });
+      }
     }
 
+    const topChefs = metrics.byChef.slice(0, 10);
+    const chefLabels = topChefs.map((c) => c.chef);
+    const chefDatasets = [
+      { label: 'Conformes', data: topChefs.map((c) => c.conformes), backgroundColor: PALETTE.ok, borderRadius: 3 },
+      { label: 'Partiels', data: topChefs.map((c) => c.partiels), backgroundColor: PALETTE.partial, borderRadius: 3 },
+      { label: 'Non conformes', data: topChefs.map((c) => c.nonConformes), backgroundColor: PALETTE.ko, borderRadius: 3 },
+      { label: 'Non visités', data: topChefs.map((c) => c.nonVisites), backgroundColor: '#CBD5E1', borderRadius: 3 }
+    ];
     if (chartChefRef.current) {
-      if (chartChefInst.current) chartChefInst.current.destroy();
-      const topChefs = metrics.byChef.slice(0, 10);
-      chartChefInst.current = new ChartJS(chartChefRef.current, {
-        type: 'bar',
-        data: {
-          labels: topChefs.map((c) => c.chef),
-          datasets: [
-            { label: 'Conformes', data: topChefs.map((c) => c.conformes), backgroundColor: PALETTE.ok, borderRadius: 3 },
-            { label: 'Partiels', data: topChefs.map((c) => c.partiels), backgroundColor: PALETTE.partial, borderRadius: 3 },
-            { label: 'Non conformes', data: topChefs.map((c) => c.nonConformes), backgroundColor: PALETTE.ko, borderRadius: 3 },
-            { label: 'Non visités', data: topChefs.map((c) => c.nonVisites), backgroundColor: '#CBD5E1', borderRadius: 3 }
-          ]
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            x: { stacked: true, grid: { color: '#F1F5F9' }, ticks: { color: PALETTE.muted, font: { size: 10 } } },
-            y: { stacked: true, grid: { display: false }, ticks: { color: PALETTE.text, font: { size: 11, weight: 'bold' } } }
-          },
-          plugins: {
-            legend: { position: 'bottom', labels: { color: PALETTE.text, font: { size: 11, weight: 'bold' }, boxWidth: 10, usePointStyle: true } }
+      if (chartChefInst.current && chartChefInst.current.canvas === chartChefRef.current) {
+        chartChefInst.current.data.labels = chefLabels;
+        chartChefInst.current.data.datasets = chefDatasets;
+        chartChefInst.current.update('none');
+      } else {
+        chartChefInst.current?.destroy();
+        chartChefInst.current = new ChartJS(chartChefRef.current, {
+          type: 'bar',
+          data: { labels: chefLabels, datasets: chefDatasets },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: {
+                stacked: true,
+                grid: { color: '#F1F5F9' },
+                ticks: { color: PALETTE.muted, font: { family: CHART_FONT_FAMILY, size: 10 } }
+              },
+              y: {
+                stacked: true,
+                grid: { display: false },
+                ticks: { color: PALETTE.text, font: { family: CHART_FONT_FAMILY, size: 11, weight: 'bold' } }
+              }
+            },
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: {
+                  color: PALETTE.text,
+                  font: { family: CHART_FONT_FAMILY, size: 11, weight: 'bold' },
+                  boxWidth: 10,
+                  usePointStyle: true
+                }
+              }
+            }
           }
+        });
+      }
+    }
+  }, [metrics]);
+
+  // Cleanup Chart.js instances on unmount
+  useEffect(() => {
+    return () => {
+      chartGpsInst.current?.destroy();
+      chartGpsInst.current = null;
+      chartConfInst.current?.destroy();
+      chartConfInst.current = null;
+      chartVisitorInst.current?.destroy();
+      chartVisitorInst.current = null;
+      chartChefInst.current?.destroy();
+      chartChefInst.current = null;
+    };
+  }, []);
+
+  // Données géolocalisées mémoïsées pour carte + indicateurs de troncature
+  const { locatedClientsForMap, locatedVisitsForMap } = useMemo(() => {
+    const clientsLoc = filteredRows
+      .filter(
+        (r) =>
+          r.clientLat &&
+          r.clientLng &&
+          Math.abs(r.clientLat) <= 90 &&
+          Math.abs(r.clientLng) <= 180 &&
+          !(Math.abs(r.clientLat) < 0.001 && Math.abs(r.clientLng) < 0.001)
+      )
+      .sort((a, b) => b.nbVisites - a.nbVisites);
+
+    const visitsLoc: Array<{ vis: VisiteItem; row?: VisiteClientRow }> = [];
+    for (const r of filteredRows) {
+      for (const v of r.visites) {
+        if (
+          v.hasCoords &&
+          v.lat != null &&
+          v.lng != null &&
+          Math.abs(v.lat) <= 90 &&
+          Math.abs(v.lng) <= 180
+        ) {
+          visitsLoc.push({ vis: v, row: r });
         }
-      });
+      }
     }
 
-    return () => {
-      if (chartGpsInst.current) chartGpsInst.current.destroy();
-      if (chartConfInst.current) chartConfInst.current.destroy();
-      if (chartVisitorInst.current) chartVisitorInst.current.destroy();
-      if (chartChefInst.current) chartChefInst.current.destroy();
-    };
-  }, [metrics]);
+    return { locatedClientsForMap: clientsLoc, locatedVisitsForMap: visitsLoc };
+  }, [filteredRows]);
+
+  const clientsTruncated =
+    (mapLayerMode === 'clients' || mapLayerMode === 'both') &&
+    locatedClientsForMap.length > MAX_VISITE_CLIENT_MARKERS;
+  const visitsTruncated =
+    (mapLayerMode === 'visites' || mapLayerMode === 'both') &&
+    locatedVisitsForMap.length > MAX_VISITE_POINT_MARKERS;
 
   // 7. Carte interactive Leaflet (OpenStreetMap sans clé API)
   useEffect(() => {
@@ -638,15 +767,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       const boundsPoints: [number, number][] = [];
 
       if (mapLayerMode === 'clients' || mapLayerMode === 'both') {
-        const locatedClients = filteredRows.filter(
-          (r) =>
-            r.clientLat &&
-            r.clientLng &&
-            Math.abs(r.clientLat) <= 90 &&
-            Math.abs(r.clientLng) <= 180 &&
-            !(Math.abs(r.clientLat) < 0.001 && Math.abs(r.clientLng) < 0.001)
-        );
-        const prioritized = [...locatedClients].sort((a, b) => b.nbVisites - a.nbVisites).slice(0, 1800);
+        const prioritized = locatedClientsForMap.slice(0, MAX_VISITE_CLIENT_MARKERS);
 
         for (const r of prioritized) {
           const fill =
@@ -668,10 +789,10 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
 
           marker.bindTooltip(
             `<div style="font-family:Inter,sans-serif;font-size:11px;line-height:1.45">
-              <b>${r.nom}</b> <span style="opacity:0.7">(#${r.code})</span><br/>
-              Zone: ${r.chef} · Rep: ${r.repr}<br/>
+              <b>${escapeHtml(r.nom)}</b> <span style="opacity:0.7">(#${escapeHtml(r.code)})</span><br/>
+              Zone: ${escapeHtml(r.chef)} · Rep: ${escapeHtml(r.repr)}<br/>
               <b>${r.nbVisites} visite(s)</b> · ${r.nbSurSite} ✅ / ${r.nbHorsZone} ❌<br/>
-              Statut: <b>${r.statutConformite}</b>
+              Statut: <b>${escapeHtml(r.statutConformite)}</b>
             </div>`
           );
 
@@ -682,16 +803,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       }
 
       if (mapLayerMode === 'visites' || mapLayerMode === 'both') {
-        const locatedVisits: Array<{ vis: VisiteItem; row?: VisiteClientRow }> = [];
-        for (const r of filteredRows) {
-          for (const v of r.visites) {
-            if (v.hasCoords && v.lat != null && v.lng != null) {
-              locatedVisits.push({ vis: v, row: r });
-            }
-          }
-        }
-
-        const sampleVisits = locatedVisits.slice(0, 1500);
+        const sampleVisits = locatedVisitsForMap.slice(0, MAX_VISITE_POINT_MARKERS);
         for (const { vis, row } of sampleVisits) {
           const isOk = vis.statutGps === 'Sur site';
           const marker = L.circleMarker([vis.lat!, vis.lng!], {
@@ -710,9 +822,9 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           marker.bindTooltip(
             `<div style="font-family:Inter,sans-serif;font-size:11px;line-height:1.45">
               <b>Pointage ${isOk ? '✅ Sur site' : '❌ Hors zone'}</b><br/>
-              Client: ${row?.nom || vis.clientNom || vis.codeClient} (#${vis.codeClient})<br/>
-              Date: ${frDate(vis.date)} · Par: ${resolveVisitorDisplayName(vis.visiteurEmail, vis.visiteurNom)}<br/>
-              ${dist != null ? `Écart GPS: <b>${formatDistance(dist)}</b>` : ''}
+              Client: ${escapeHtml(row?.nom || vis.clientNom || vis.codeClient)} (#${escapeHtml(vis.codeClient)})<br/>
+              Date: ${escapeHtml(frDate(vis.date))} · Par: ${escapeHtml(resolveVisitorDisplayName(vis.visiteurEmail, vis.visiteurNom))}<br/>
+              ${dist != null ? `Écart GPS: <b>${escapeHtml(formatDistance(dist))}</b>` : ''}
             </div>`
           );
 
@@ -746,9 +858,20 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       if (fitPts.length > 0) {
         mapInstance.current.fitBounds(fitPts, { padding: [35, 35], maxZoom: 13 });
       }
-      setTimeout(() => mapInstance.current?.invalidateSize(), 200);
+
+      const timer = window.setTimeout(() => mapInstance.current?.invalidateSize(), 200);
+      return () => window.clearTimeout(timer);
     }
-  }, [filteredRows, mapLayerMode]);
+  }, [locatedClientsForMap, locatedVisitsForMap, mapLayerMode]);
+
+  // Cleanup Leaflet map on unmount
+  useEffect(() => {
+    return () => {
+      mapInstance.current?.remove();
+      mapInstance.current = null;
+      layerGroup.current = null;
+    };
+  }, []);
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -896,7 +1019,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
           {[
             { label: `Tous (${fmt(allReconciledRows.length)})`, val: [] as string[], activeCls: 'bg-[#0B0F17] text-white border-[#0B0F17]' },
             { label: `Conformes (${fmt(metrics.clientsConformes)})`, val: ['Conforme (Sur site)'], activeCls: 'bg-emerald-600 text-white border-emerald-600' },
-            { label: `Partiels (${fmt(metrics.clientsPartiels)})`, val: ['Partiellement conforme'], activeCls: 'bg-amber-500 text-white border-amber-500' },
+            { label: `Partiels (${fmt(metrics.clientsPartiels)})`, val: ['Partiellement conforme'], activeCls: 'bg-[#B45309] text-white border-[#B45309]' },
             { label: `Hors zone (${fmt(metrics.clientsNonConformes)})`, val: ['Non conforme (Hors zone)'], activeCls: 'bg-rose-600 text-white border-rose-600' },
             { label: `Non visités (${fmt(metrics.clientsNonVisites)})`, val: ['Non visité'], activeCls: 'bg-slate-700 text-white border-slate-700' }
           ].map((btn) => {
@@ -935,6 +1058,22 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
               {fmt(metrics.clientsLocalises)} clients géolocalisés sur {fmt(metrics.totalClients)} · Cliquez sur un marqueur pour consulter le détail
             </p>
+            {(clientsTruncated || visitsTruncated) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                {clientsTruncated && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    Clients affichés : {fmt(MAX_VISITE_CLIENT_MARKERS)} / {fmt(locatedClientsForMap.length)}
+                  </span>
+                )}
+                {visitsTruncated && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    Pointages affichés : {fmt(MAX_VISITE_POINT_MARKERS)} / {fmt(locatedVisitsForMap.length)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">

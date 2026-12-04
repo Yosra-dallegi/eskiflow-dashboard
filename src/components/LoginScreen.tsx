@@ -1,37 +1,40 @@
 import React, { useState, useEffect } from 'react';
-import { LogIn, Mail, Lock, Eye, EyeOff, Loader2, RotateCcw, Check, KeyRound } from 'lucide-react';
-import { verifyPassword, syncPasswordsFromServer, resetUserPassword, DEFAULT_PASSWORD_HINT } from '../services/authService';
+import { LogIn, Mail, Lock, Eye, EyeOff, Loader2, Snowflake } from 'lucide-react';
+import { AuthUser } from '../types/task';
+import { loginWithPassword } from '../services/authService';
 
 interface LoginScreenProps {
-  onLoginSuccess: (email: string) => void;
-  checkIsKnownEmail: (email: string) => boolean;
+  onLoginSuccess: (user: AuthUser) => void;
+  initialEmail?: string;
+  initialError?: string | null;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, checkIsKnownEmail }) => {
-  const [email, setEmail] = useState(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const p = new URLSearchParams(window.location.search);
-        return p.get('user') || p.get('email') || p.get('login') || '';
-      } catch {}
-    }
-    return '';
-  });
+export const LoginScreen: React.FC<LoginScreenProps> = ({
+  onLoginSuccess,
+  initialEmail = '',
+  initialError = null
+}) => {
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
 
-  // Synchronisation des mots de passe depuis le serveur dès l'affichage
   useEffect(() => {
-    syncPasswordsFromServer().catch(() => {});
-  }, []);
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
+  }, [initialEmail]);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setResetSuccess(null);
 
     const emailLower = email.trim().toLowerCase();
     const cleanPwd = password.trim();
@@ -43,50 +46,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, checkI
 
     setIsLoading(true);
     try {
-      // 1. Vérifier si l'email est connu dans le système
-      if (!checkIsKnownEmail(emailLower)) {
-        setError(`L'adresse "${emailLower}" n'est pas reconnue comme collaborateur autorisé.`);
-        setIsLoading(false);
+      const result = await loginWithPassword(emailLower, cleanPwd);
+      if (!result.ok || !result.user) {
+        setError(result.error || 'Email ou mot de passe incorrect.');
         return;
       }
-
-      // 2. Vérifier le mot de passe
-      const isValid = await verifyPassword(emailLower, cleanPwd);
-      if (!isValid) {
-        setError('Mot de passe incorrect. Vous pouvez le réinitialiser ci-dessous.');
-        setIsLoading(false);
-        return;
-      }
-
-      // 3. Connexion réussie
-      onLoginSuccess(emailLower);
+      onLoginSuccess(result.user);
     } catch {
       setError('Une erreur est survenue lors de la vérification. Veuillez réessayer.');
-      setIsLoading(false);
-    }
-  };
-
-  const handleQuickReset = async () => {
-    setError(null);
-    setResetSuccess(null);
-    const emailLower = email.trim().toLowerCase();
-    if (!emailLower) {
-      setError('Veuillez d\'abord saisir votre adresse email ci-dessus.');
-      return;
-    }
-    if (!checkIsKnownEmail(emailLower)) {
-      setError(`L'adresse "${emailLower}" n'est pas reconnue comme collaborateur autorisé.`);
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      await resetUserPassword(emailLower);
-      setPassword(DEFAULT_PASSWORD_HINT);
-      setShowPassword(true);
-      setResetSuccess(`Votre mot de passe a été réinitialisé à "${DEFAULT_PASSWORD_HINT}". Vous pouvez maintenant cliquer sur Se connecter.`);
-    } catch {
-      setError('Impossible de réinitialiser le mot de passe.');
     } finally {
       setIsLoading(false);
     }
@@ -104,33 +71,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, checkI
       <div className="relative w-full max-w-sm">
         {/* Logo */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-600 to-sky-400 shadow-2xl shadow-blue-500/40 mb-4">
-            <span className="text-white font-bold text-2xl">🧊</span>
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-600 to-sky-400 shadow-2xl shadow-blue-500/40 mb-4 text-white">
+            <Snowflake className="w-8 h-8" />
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">EskiFlow</h1>
-          <p className="text-blue-300/70 text-sm mt-1">Suivi des tâches · Eskimo / Paname</p>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Eskiflow</h1>
+          <p className="text-blue-200/80 text-sm mt-1">Suivi des tâches · Eskimo / Paname</p>
         </div>
 
         {/* Card */}
-        <div className="bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-8 shadow-2xl">
+        <div className="bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-7 sm:p-8 shadow-2xl">
           <h2 className="text-white font-semibold text-lg mb-6">Connexion</h2>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Email */}
             <div>
-              <label className="block text-blue-200/80 text-xs font-semibold mb-1.5 uppercase tracking-wide">
+              <label htmlFor="login-email" className="block text-blue-200/90 text-xs font-semibold mb-1.5 uppercase tracking-wide">
                 Adresse email
               </label>
               <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400/70" />
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-300/80" />
                 <input
+                  id="login-email"
                   type="email"
                   value={email}
-                  onChange={(e) => { setEmail(e.target.value); setError(null); setResetSuccess(null); }}
-                  placeholder="yosra.dallegi@vilavi.tn"
+                  onChange={(e) => { setEmail(e.target.value); setError(null); }}
+                  placeholder="prenom.nom@vilavi.tn"
                   className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-blue-300/40 focus:outline-none focus:ring-2 focus:ring-blue-400/60 focus:border-blue-400/60 transition text-sm"
                   autoComplete="email"
-                  autoFocus
                   disabled={isLoading}
                 />
               </div>
@@ -138,63 +105,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, checkI
 
             {/* Password */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-blue-200/80 text-xs font-semibold uppercase tracking-wide">
-                  Mot de passe
-                </label>
-                <button
-                  type="button"
-                  onClick={handleQuickReset}
-                  className="text-[11px] text-sky-300 hover:text-sky-200 underline cursor-pointer"
-                >
-                  Oublié ? Réinitialiser
-                </button>
-              </div>
+              <label htmlFor="login-password" className="block text-blue-200/90 text-xs font-semibold mb-1.5 uppercase tracking-wide">
+                Mot de passe
+              </label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-400/70" />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-300/80" />
                 <input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setError(null); }}
-                  placeholder="vilavi2026"
+                  placeholder="••••••••"
                   className="w-full pl-10 pr-10 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-blue-300/40 focus:outline-none focus:ring-2 focus:ring-blue-400/60 focus:border-blue-400/60 transition text-sm"
                   autoComplete="current-password"
                   disabled={isLoading}
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-400/60 hover:text-blue-300 transition cursor-pointer"
-                  tabIndex={-1}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-300/80 hover:text-white transition cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-              <div className="mt-1.5 flex items-center justify-between text-[11px] text-blue-300/60">
-                <span>Défaut : <code className="text-sky-200 font-mono font-bold">{DEFAULT_PASSWORD_HINT}</code></span>
-              </div>
             </div>
-
-            {/* Success message */}
-            {resetSuccess && (
-              <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs leading-relaxed animate-in fade-in">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                <span>{resetSuccess}</span>
-              </div>
-            )}
 
             {/* Error message */}
             {error && (
-              <div className="space-y-2 p-3 rounded-xl bg-red-500/20 border border-red-400/30">
-                <div className="text-red-200 text-xs leading-relaxed">{error}</div>
-                <button
-                  type="button"
-                  onClick={handleQuickReset}
-                  className="inline-flex items-center gap-1.5 text-xs text-amber-200 hover:text-amber-100 font-semibold underline cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Réinitialiser mon mot de passe à « {DEFAULT_PASSWORD_HINT} »
-                </button>
+              <div role="alert" className="p-3 rounded-xl bg-red-500/20 border border-red-400/30 text-red-100 text-xs leading-relaxed">
+                {error}
               </div>
             )}
 
@@ -219,16 +159,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, checkI
           </form>
 
           {/* Info */}
-          <div className="mt-5 pt-4 border-t border-white/10">
-            <p className="text-blue-300/50 text-xs text-center leading-relaxed">
-              Accès réservé aux collaborateurs Vilavi.<br />
-              Le mot de passe par défaut est <strong className="text-sky-300">vilavi2026</strong>.
+          <div className="mt-5 pt-4 border-t border-white/10 space-y-1.5 text-center">
+            <p className="text-blue-200/80 text-xs leading-relaxed">
+              Mot de passe oublié ? Contactez la Direction Commerciale pour réinitialisation.
+            </p>
+            <p className="text-blue-300/60 text-[11px]">
+              Accès réservé aux collaborateurs Vilavi.
             </p>
           </div>
         </div>
 
-        <p className="text-center text-blue-400/30 text-xs mt-6">
-          © 2026 Vilavi · EskiFlow Dashboard
+        <p className="text-center text-blue-300/40 text-xs mt-6">
+          © 2026 Vilavi · Eskiflow Dashboard
         </p>
       </div>
     </div>

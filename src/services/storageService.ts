@@ -1,13 +1,17 @@
-import { TaskItem, RealisationData, FrigoData, VisiteItem, VisiteData } from '../types/task';
+import type { TaskItem, RealisationData, FrigoData, VisiteItem, VisiteData } from '../types/task';
 
 // IndexedDB Helper for high-volume data (e.g. 7,122+ frigos, tens of thousands of rows)
 const DB_NAME = 'EskimoPanameDB';
 const DB_VERSION = 1;
 const STORE_NAME = 'app_data';
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !window.indexedDB) {
+      dbPromise = null;
       reject(new Error('IndexedDB not supported'));
       return;
     }
@@ -18,80 +22,86 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      dbPromise = null;
+      reject(request.error || new Error('IndexedDB open error'));
+    };
   });
+  return dbPromise;
 }
 
 async function idbSet(key: string, value: any): Promise<void> {
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB write error'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(value, key);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.put(value, key);
     });
   } catch (e) {
-    // Fallback to localStorage if small enough
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch {}
+    console.warn(`IndexedDB idbSet(${key}) failed:`, e);
   }
 }
 
 async function idbGet<T>(key: string): Promise<T | null> {
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    return await new Promise<T | null>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB read error'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB read aborted'));
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(key);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onerror = () => reject(req.error || new Error('IndexedDB get error'));
     });
   } catch (e) {
-    // Fallback to localStorage
-    try {
-      const data = localStorage.getItem(key);
-      return data ? JSON.parse(data) : null;
-    } catch {
-      return null;
-    }
+    console.warn(`IndexedDB idbGet(${key}) failed:`, e);
+    return null;
   }
 }
 
 async function idbClear(): Promise<void> {
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB clear error'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB clear aborted'));
       const store = tx.objectStore(STORE_NAME);
-      const req = store.clear();
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.clear();
     });
-  } catch (e) {}
+  } catch (e) {
+    console.warn('IndexedDB idbClear failed:', e);
+  }
 }
 
 const TASKS_KEY = 'eskimo_paname_tasks';
 const REAL_KEY = 'eskimo_paname_realisation';
 const FRZ_KEY = 'eskimo_paname_frigos';
 const VISITES_KEY = 'eskimo_paname_visites';
+const VISITES_RECONCIL_KEY = 'eskimo_paname_visites_reconcil';
 const MAJ_KEY = 'eskimo_paname_last_maj';
 const ACCESS_MODE_KEY = 'eskimo_paname_access_mode';
+const CDZ_PERMISSIONS_KEY = 'eskimo_paname_cdz_permissions';
+const MANAGERS_LIST_KEY = 'eskimo_paname_managers_list';
+const TASKS_FILE_ID_KEY = 'eski_paname_tasks_file_id';
+const LEGACY_PASSWORDS_KEY = 'eskiflow_user_passwords';
 
 export const storageService = {
   async saveTasks(tasks: TaskItem[]) {
     await idbSet(TASKS_KEY, tasks);
-    try {
-      fetch('/api/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tasks })
-      }).catch(() => {});
-    } catch {}
   },
 
   async loadTasks(): Promise<TaskItem[] | null> {
@@ -123,30 +133,33 @@ export const storageService = {
   },
 
   async saveVisitesData(data: VisiteData) {
-    await idbSet('eskimo_paname_visites_reconcil', data);
+    await idbSet(VISITES_RECONCIL_KEY, data);
   },
 
   async loadVisitesData(): Promise<VisiteData | null> {
-    return await idbGet<VisiteData>('eskimo_paname_visites_reconcil');
+    return await idbGet<VisiteData>(VISITES_RECONCIL_KEY);
   },
 
   async clearVisitesData() {
     try {
-      await idbSet('eskimo_paname_visites_reconcil', null);
+      await idbSet(VISITES_RECONCIL_KEY, null);
       await idbSet(VISITES_KEY, null);
     } catch {}
   },
 
   saveAccessMode(mode: string) {
     try {
-      localStorage.setItem(ACCESS_MODE_KEY, mode);
+      if (!mode) {
+        localStorage.removeItem(ACCESS_MODE_KEY);
+      } else {
+        localStorage.setItem(ACCESS_MODE_KEY, mode);
+      }
     } catch {}
   },
 
   loadAccessMode(): string {
     try {
       const stored = localStorage.getItem(ACCESS_MODE_KEY);
-      // 'MANAGER' était l'ancienne valeur par défaut : on exige désormais une vraie connexion
       if (!stored || stored === 'MANAGER') return '';
       return stored;
     } catch {
@@ -154,94 +167,90 @@ export const storageService = {
     }
   },
 
-  saveCdzPermissions(perms: Record<string, any>) {
+  async saveCdzPermissions(perms: Record<string, any>): Promise<boolean> {
     try {
-      localStorage.setItem('eskimo_paname_cdz_permissions', JSON.stringify(perms));
+      localStorage.setItem(CDZ_PERMISSIONS_KEY, JSON.stringify(perms));
     } catch {}
-    // Synchronisation serveur
     try {
-      fetch('/api/auth/cdz-permissions', {
+      const res = await fetch('/api/auth/cdz-permissions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ permissions: perms })
-      }).catch(() => {});
-    } catch {}
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   },
 
   async fetchCdzPermissions(): Promise<Record<string, any> | null> {
     try {
-      const res = await fetch('/api/auth/cdz-permissions', { cache: 'no-store' });
+      const res = await fetch('/api/auth/cdz-permissions', {
+        cache: 'no-store',
+        credentials: 'include'
+      });
       if (res.ok) {
         const data = await res.json();
         if (data && data.permissions && typeof data.permissions === 'object' && Object.keys(data.permissions).length > 0) {
-          localStorage.setItem('eskimo_paname_cdz_permissions', JSON.stringify(data.permissions));
+          try {
+            localStorage.setItem(CDZ_PERMISSIONS_KEY, JSON.stringify(data.permissions));
+          } catch {}
           return data.permissions;
         }
       }
     } catch {}
-    const local = storageService.loadCdzPermissions();
-    if (local && Object.keys(local).length > 0) {
-      try {
-        fetch('/api/auth/cdz-permissions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ permissions: local })
-        }).catch(() => {});
-      } catch {}
-    }
-    return local;
+    return storageService.loadCdzPermissions();
   },
 
   loadCdzPermissions(): Record<string, any> | null {
     try {
-      const data = localStorage.getItem('eskimo_paname_cdz_permissions');
+      const data = localStorage.getItem(CDZ_PERMISSIONS_KEY);
       return data ? JSON.parse(data) : null;
     } catch {
       return null;
     }
   },
 
-  saveManagersList(managers: any[]) {
+  async saveManagersList(managers: any[]): Promise<boolean> {
     try {
-      localStorage.setItem('eskimo_paname_managers_list', JSON.stringify(managers));
+      localStorage.setItem(MANAGERS_LIST_KEY, JSON.stringify(managers));
     } catch {}
-    // Synchronisation serveur
     try {
-      fetch('/api/auth/managers', {
+      const res = await fetch('/api/auth/managers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ managers })
-      }).catch(() => {});
-    } catch {}
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   },
 
   async fetchManagersList(): Promise<any[] | null> {
     try {
-      const res = await fetch('/api/auth/managers', { cache: 'no-store' });
+      const res = await fetch('/api/auth/managers', {
+        cache: 'no-store',
+        credentials: 'include'
+      });
       if (res.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.managers) && data.managers.length > 0) {
-          localStorage.setItem('eskimo_paname_managers_list', JSON.stringify(data.managers));
+          try {
+            localStorage.setItem(MANAGERS_LIST_KEY, JSON.stringify(data.managers));
+          } catch {}
           return data.managers;
         }
       }
     } catch {}
-    const local = storageService.loadManagersList();
-    if (local && local.length > 0) {
-      try {
-        fetch('/api/auth/managers', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ managers: local })
-        }).catch(() => {});
-      } catch {}
-    }
-    return local;
+    return storageService.loadManagersList();
   },
 
   loadManagersList(): any[] | null {
     try {
-      const data = localStorage.getItem('eskimo_paname_managers_list');
+      const data = localStorage.getItem(MANAGERS_LIST_KEY);
       return data ? JSON.parse(data) : null;
     } catch {
       return null;
@@ -251,20 +260,20 @@ export const storageService = {
   saveLastMaj(maj: string) {
     try {
       localStorage.setItem(MAJ_KEY, maj);
-    } catch (e) {}
+    } catch {}
   },
 
   loadLastMaj(): string | null {
     try {
       return localStorage.getItem(MAJ_KEY);
-    } catch (e) {
+    } catch {
       return null;
     }
   },
 
   loadTasksFileId(): string {
     try {
-      return localStorage.getItem('eski_paname_tasks_file_id') || '';
+      return localStorage.getItem(TASKS_FILE_ID_KEY) || '';
     } catch {
       return '';
     }
@@ -272,12 +281,13 @@ export const storageService = {
 
   saveTasksFileId(id: string) {
     try {
-      localStorage.setItem('eski_paname_tasks_file_id', id);
+      localStorage.setItem(TASKS_FILE_ID_KEY, id);
     } catch {}
     try {
       fetch('/api/config/tasks-file-id', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ tasksFileId: id })
       }).catch(() => {});
     } catch {}
@@ -286,10 +296,24 @@ export const storageService = {
   async clearAll() {
     await idbClear();
     try {
-      localStorage.removeItem(TASKS_KEY);
-      localStorage.removeItem(REAL_KEY);
-      localStorage.removeItem(FRZ_KEY);
-      localStorage.removeItem(MAJ_KEY);
-    } catch (e) {}
+      const keysToRemove = [
+        TASKS_KEY,
+        REAL_KEY,
+        FRZ_KEY,
+        VISITES_KEY,
+        VISITES_RECONCIL_KEY,
+        MAJ_KEY,
+        ACCESS_MODE_KEY,
+        CDZ_PERMISSIONS_KEY,
+        MANAGERS_LIST_KEY,
+        TASKS_FILE_ID_KEY,
+        LEGACY_PASSWORDS_KEY
+      ];
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+    } catch {}
   }
 };
+
+export const clearAll = () => storageService.clearAll();

@@ -34,7 +34,7 @@ export const UpdateNotificationBanner: React.FC<UpdateNotificationBannerProps> =
           <div className="min-w-0">
             <h4 className="text-xs font-bold text-white flex items-center gap-1.5 leading-tight">
               <span>Nouvelle version disponible !</span>
-              <span className="text-[10px] font-extrabold uppercase bg-amber-400 text-emerald-950 px-1.5 py-0.2 rounded-full">
+              <span className="text-[10px] font-extrabold uppercase bg-amber-400 text-emerald-950 px-1.5 py-0.5 rounded-full">
                 MàJ
               </span>
             </h4>
@@ -56,6 +56,7 @@ export const UpdateNotificationBanner: React.FC<UpdateNotificationBannerProps> =
           <button
             type="button"
             onClick={onDismiss}
+            aria-label="Masquer l'alerte de mise à jour"
             className="w-7 h-7 rounded-lg bg-black/10 hover:bg-black/20 text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer"
             title="Masquer l'alerte"
           >

@@ -1,174 +1,237 @@
 /**
- * authService.ts — Service d'authentification EskiFlow
- * =====================================================
- * - Synchronisation bidirectionnelle avec le serveur (/api/auth/*)
- * - Mots de passe partagés entre tous les appareils et utilisateurs
- * - Hashage SHA-256 via Web Crypto API (sécurisé, natif)
- * - Mot de passe par défaut : vilavi2026
- * - Mode hors-ligne / fallback automatique sur localStorage
+ * authService.ts — Service d'authentification serveur EskiFlow
+ * =============================================================
+ * - Authentification par session HttpOnly cookie côté serveur (/api/auth/*)
+ * - Aucun hash ou mot de passe stocké côté client
  */
 
-const PASSWORDS_KEY = 'eskiflow_user_passwords'; // Cache local : { email: sha256hash }
+import type { AuthUser } from '../types/task';
+
 export const DEFAULT_PASSWORD_HINT = 'vilavi2026';
 
-let inMemoryPasswords: Record<string, string> | null = null;
-
-// Hash SHA-256 via Web Crypto (async, natif navigateur)
-export async function sha256(message: string): Promise<string> {
-  const msgBuffer = new TextEncoder().encode(message);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+export interface AuthResult {
+  ok: boolean;
+  user?: AuthUser;
+  error?: string;
 }
 
-let DEFAULT_PASSWORD_HASH: string | null = null;
-async function getDefaultHash(): Promise<string> {
-  if (!DEFAULT_PASSWORD_HASH) {
-    DEFAULT_PASSWORD_HASH = await sha256(DEFAULT_PASSWORD_HINT);
-  }
-  return DEFAULT_PASSWORD_HASH;
+const customEmailsCache = new Set<string>();
+
+function normalizeEmail(email: string): string {
+  return (email || '').trim().toLowerCase();
 }
 
-// Charger la table locale
-export function loadLocalPasswords(): Record<string, string> {
-  if (inMemoryPasswords) return inMemoryPasswords;
+async function safeJson(res: Response): Promise<any> {
   try {
-    const data = localStorage.getItem(PASSWORDS_KEY);
-    inMemoryPasswords = data ? JSON.parse(data) : {};
-    return inMemoryPasswords || {};
+    return await res.json();
   } catch {
-    return {};
+    return null;
   }
-}
-
-// Sauvegarder la table locale
-export function saveLocalPasswords(passwords: Record<string, string>): void {
-  inMemoryPasswords = passwords;
-  try {
-    localStorage.setItem(PASSWORDS_KEY, JSON.stringify(passwords));
-  } catch {}
 }
 
 /**
- * Récupère les mots de passe enregistrés sur le serveur
+ * Connexion par email et mot de passe via le serveur (/api/auth/login).
  */
-export async function syncPasswordsFromServer(): Promise<Record<string, string>> {
+export async function loginWithPassword(email: string, password: string): Promise<AuthResult> {
+  const emailLower = normalizeEmail(email);
+  if (!emailLower || !password) {
+    return { ok: false, error: 'Email et mot de passe requis.' };
+  }
+
   try {
-    const res = await fetch('/api/auth/passwords', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.passwords && typeof data.passwords === 'object') {
-        saveLocalPasswords(data.passwords);
-        return data.passwords;
-      }
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email: emailLower, password })
+    });
+    const data = await safeJson(res);
+    if (res.ok && data?.success && data?.user) {
+      return { ok: true, user: data.user as AuthUser };
     }
+    return {
+      ok: false,
+      error: data?.error || 'Email ou mot de passe incorrect.'
+    };
   } catch {
-    // Mode hors-ligne ou fallback
+    return {
+      ok: false,
+      error: 'Impossible de joindre le serveur d\'authentification.'
+    };
   }
-  return loadLocalPasswords();
 }
 
 /**
- * Vérifier email + mot de passe
- * Récupère le hash à jour sur le serveur pour garantir la validité immédiate sur tous les appareils.
- * Tolérant aux espaces accidentels et à la majuscule automatique sur mobile (ex: Vilavi2026).
+ * Connexion par jeton magique signé (/api/auth/token-login).
  */
-export async function verifyPassword(email: string, password: string): Promise<boolean> {
-  const emailLower = (email || '').toLowerCase().trim();
-  const cleanPassword = (password || '').trim();
-  if (!emailLower || !cleanPassword) return false;
-
-  const inputHash = await sha256(cleanPassword);
-  const defHash = await getDefaultHash();
-
-  // Accepter le mot de passe par défaut standard sans distinction de casse (vilavi2026, Vilavi2026, VILAVI2026...)
-  const isDefaultPassword = cleanPassword.toLowerCase() === DEFAULT_PASSWORD_HINT.toLowerCase();
-
-  // Pour les comptes Admin (Yosra Dallegi), vilavi2026 fonctionne TOUJOURS comme passe-partout absolu
-  const isAdmin = emailLower === 'yosra.dallegi@vilavi.tn' || emailLower === 'yosra.dallgi@vilavi.tn';
-  if (isAdmin && isDefaultPassword) {
-    return true;
+export async function loginWithToken(token: string): Promise<AuthResult> {
+  const cleanToken = (token || '').trim();
+  if (!cleanToken) {
+    return { ok: false, error: 'Jeton d\'accès manquant.' };
   }
 
-  // Essayer de synchroniser avec le serveur
-  let passwords = loadLocalPasswords();
   try {
-    const fresh = await syncPasswordsFromServer();
-    if (fresh) passwords = fresh;
+    const res = await fetch('/api/auth/token-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ token: cleanToken })
+    });
+    const data = await safeJson(res);
+    if (res.ok && data?.success && data?.user) {
+      return { ok: true, user: data.user as AuthUser };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'Lien d\'accès invalide ou expiré.'
+    };
   } catch {
-    // utilise le cache local
-  }
-
-  if (passwords[emailLower]) {
-    // Mot de passe personnalisé défini par l'admin
-    if (passwords[emailLower] === inputHash) return true;
-    // Secours permanent : vilavi2026 reste toujours accepté en cas d'oubli
-    if (isDefaultPassword) return true;
-    return false;
-  } else {
-    // Pas de mot de passe personnalisé → mot de passe par défaut
-    return isDefaultPassword || inputHash === defHash;
+    return {
+      ok: false,
+      error: 'Impossible de valider le lien d\'accès.'
+    };
   }
 }
 
 /**
- * Définir ou changer le mot de passe d'un utilisateur (Admin)
- * Envoie la mise à jour au serveur pour que TOUS les appareils soient immédiatement synchronisés
+ * Récupère la session active depuis le serveur (/api/auth/me).
+ */
+export async function fetchCurrentSession(): Promise<AuthUser | null> {
+  try {
+    const res = await fetch('/api/auth/me', {
+      cache: 'no-store',
+      credentials: 'include'
+    });
+    if (!res.ok) return null;
+    const data = await safeJson(res);
+    if (data?.authenticated && data?.user) {
+      return data.user as AuthUser;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Déconnecte la session active côté serveur (/api/auth/logout).
+ */
+export async function logoutSession(): Promise<void> {
+  customEmailsCache.clear();
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include'
+    });
+  } catch {
+    // Ignore network error on logout
+  }
+}
+
+/**
+ * Définir ou changer le mot de passe d'un utilisateur (/api/auth/set-password).
  */
 export async function setUserPassword(email: string, newPassword: string): Promise<boolean> {
-  const emailLower = email.toLowerCase().trim();
-  const hash = await sha256(newPassword);
+  const emailLower = normalizeEmail(email);
+  if (!emailLower || !newPassword) return false;
 
-  // 1. Sauvegarde locale immédiate
-  const local = loadLocalPasswords();
-  local[emailLower] = hash;
-  saveLocalPasswords(local);
-
-  // 2. Envoi au serveur
   try {
     const res = await fetch('/api/auth/set-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: emailLower, passwordHash: hash })
+      credentials: 'include',
+      body: JSON.stringify({ email: emailLower, newPassword })
     });
-    return res.ok;
-  } catch (e) {
-    console.warn('Erreur envoi mot de passe au serveur:', e);
+    if (res.ok) {
+      customEmailsCache.add(emailLower);
+      return true;
+    }
+    return false;
+  } catch {
     return false;
   }
 }
 
 /**
- * Réinitialiser le mot de passe d'un utilisateur (retour au mot de passe par défaut vilavi2026)
- * Supprime le mot de passe personnalisé sur le serveur et en local
+ * Réinitialiser le mot de passe d'un utilisateur (/api/auth/reset-password, Admin uniquement).
  */
 export async function resetUserPassword(email: string): Promise<boolean> {
-  const emailLower = email.toLowerCase().trim();
+  const emailLower = normalizeEmail(email);
+  if (!emailLower) return false;
 
-  // 1. Suppression locale
-  const local = loadLocalPasswords();
-  delete local[emailLower];
-  saveLocalPasswords(local);
-
-  // 2. Envoi de la réinitialisation au serveur
   try {
     const res = await fetch('/api/auth/reset-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ email: emailLower })
     });
-    return res.ok;
-  } catch (e) {
-    console.warn('Erreur réinitialisation mot de passe sur le serveur:', e);
+    if (res.ok) {
+      customEmailsCache.delete(emailLower);
+      return true;
+    }
+    return false;
+  } catch {
     return false;
   }
 }
 
 /**
- * Vérifier si un utilisateur a un mot de passe personnalisé
+ * Synchronise la liste des emails disposant d'un mot de passe personnalisé (Admin uniquement).
+ */
+export async function syncPasswordsStatusFromServer(): Promise<string[]> {
+  try {
+    const res = await fetch('/api/auth/passwords-status', {
+      cache: 'no-store',
+      credentials: 'include'
+    });
+    if (res.ok) {
+      const data = await safeJson(res);
+      if (data && Array.isArray(data.customEmails)) {
+        customEmailsCache.clear();
+        const normalized: string[] = [];
+        for (const em of data.customEmails) {
+          if (typeof em === 'string' && em.trim()) {
+            const clean = normalizeEmail(em);
+            customEmailsCache.add(clean);
+            normalized.push(clean);
+          }
+        }
+        return normalized;
+      }
+    }
+  } catch {
+    // Keep existing cache on network failure
+  }
+  return Array.from(customEmailsCache);
+}
+
+/**
+ * Vérifie depuis le cache serveur si un utilisateur dispose d'un mot de passe personnalisé.
  */
 export function hasCustomPassword(email: string): boolean {
-  const emailLower = email.toLowerCase().trim();
-  const passwords = loadLocalPasswords();
-  return !!passwords[emailLower];
+  const emailLower = normalizeEmail(email);
+  return emailLower ? customEmailsCache.has(emailLower) : false;
+}
+
+/**
+ * Génère un lien magique signé côté serveur pour un utilisateur (Admin uniquement).
+ */
+export async function generateMagicToken(email: string): Promise<string | null> {
+  const emailLower = normalizeEmail(email);
+  if (!emailLower) return null;
+
+  try {
+    const res = await fetch('/api/auth/magic-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email: emailLower })
+    });
+    if (!res.ok) return null;
+    const data = await safeJson(res);
+    return typeof data?.token === 'string' && data.token ? data.token : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,4 +1,4 @@
-import { TaskItem, RealisationData, FrigoData } from '../types/task';
+import type { TaskItem, FrigoData } from '../types/task';
 
 export const INITIAL_TASKS: TaskItem[] = [
   {
@@ -302,72 +302,6 @@ export const INITIAL_TASKS: TaskItem[] = [
     habillage: 'Terminé'
   }
 ];
-
-export const INITIAL_REALISATION: RealisationData = {
-  maj: '20/10/2026 18:15',
-  rows: [
-    ['82178', 1, 'FAC', 14200.5],
-    ['82178', 2, 'FAC', 15100.0],
-    ['82178', 3, 'FAC', 16800.25],
-    ['82178', 4, 'FAC', 17400.0],
-    ['82178', 5, 'FAC', 19200.8],
-    ['82178', 6, 'FAC', 22400.0],
-    ['82178', 7, 'FAC', 20100.0],
-    ['82178', 8, 'FAC', 18900.0],
-    ['82178', 9, 'FAC', 19800.0],
-    ['82178', 10, 'FAC', 18100.0],
-    ['74012', 1, 'FAC', 8900.0],
-    ['74012', 2, 'FAC', 9500.5],
-    ['74012', 3, 'FAC', 11200.0],
-    ['74012', 4, 'FCT', 10800.0],
-    ['74012', 5, 'FAC', 12100.0],
-    ['74012', 6, 'FAC', 13400.0],
-    ['74012', 7, 'FAC', 11800.0],
-    ['74012', 8, 'FAC', 10500.0],
-    ['74012', 9, 'FAC', 11900.0],
-    ['74012', 10, 'FAC', 10400.0],
-    ['90341', 1, 'FAC', 24100.0],
-    ['90341', 2, 'FAC', 25300.0],
-    ['90341', 3, 'FAC', 27900.0],
-    ['90341', 4, 'FAC', 28500.0],
-    ['90341', 5, 'FAC', 30100.0],
-    ['90341', 6, 'FAC', 32000.0],
-    ['90341', 7, 'FAC', 29400.0],
-    ['90341', 8, 'FAC', 26800.0],
-    ['90341', 9, 'FAC', 27500.0],
-    ['90341', 10, 'FAC', 23400.0],
-    ['63120', 2, 'FAC', 12500.0],
-    ['63120', 4, 'FAC', 14200.0],
-    ['63120', 6, 'FAC', 15800.0],
-    ['63120', 8, 'FCT', 13100.0],
-    ['63120', 10, 'FAC', 14800.0],
-    ['33190', 1, 'FAC', 32000.0],
-    ['33190', 3, 'FAC', 38000.0],
-    ['33190', 5, 'FAC', 41000.0],
-    ['33190', 7, 'FAC', 44000.0],
-    ['33190', 9, 'FAC', 39500.0],
-    ['77801', 2, 'FAC', 18400.0],
-    ['77801', 4, 'FAC', 19800.0],
-    ['77801', 6, 'FAC', 22100.0],
-    ['77801', 8, 'FAC', 21400.0],
-    ['77801', 10, 'FAC', 20500.0],
-    ['62450', 3, 'BL', 16000.0],
-    ['62450', 6, 'BL', 17500.0],
-    ['62450', 9, 'FAC', 19200.0]
-  ],
-  noms: {
-    '82178': 'Pharmacie Centrale Menzah',
-    '74012': 'Parapharmacie Sousse Marina',
-    '90341': 'Grande Pharmacie de la République',
-    '63120': 'Pharmacie des Berges du Lac',
-    '45890': 'Pharmacie Atlas Béja',
-    '33190': 'Comptoir Médical du Sud Gabès',
-    '51204': 'Pharmacie Monastir Port',
-    '19042': 'Pharmacie de l\'Ariana Ville',
-    '77801': 'Pharmacie Nabeul Jarre',
-    '62450': 'Pharmacie Hammamet Sud'
-  }
-};
 
 export const INITIAL_FRIGOS: FrigoData = {
   maj: '20/10/2026 18:15',
