@@ -1123,12 +1123,16 @@ function isHtmlResponse(buf: Buffer, contentType?: string | null): boolean {
   return sample.startsWith('<!doctype html') || sample.startsWith('<html');
 }
 
-async function fetchDriveCandidate(url: string, label: string): Promise<Buffer | null> {
+const preferredDriveMode = new Map<string, 'export' | 'uc'>();
+
+async function fetchDriveCandidate(url: string, label: string, externalSignal?: AbortSignal): Promise<Buffer | null> {
   try {
+    const timeoutSignal = AbortSignal.timeout(9000);
+    const signal = externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(12000)
+      signal
     });
     if (!res.ok) {
       console.warn(`[DriveFetch] ${label} HTTP ${res.status}`);
@@ -1142,8 +1146,10 @@ async function fetchDriveCandidate(url: string, label: string): Promise<Buffer |
     }
     return buf;
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[DriveFetch] ${label} erreur:`, msg);
+    if (!(externalSignal?.aborted)) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[DriveFetch] ${label} erreur:`, msg);
+    }
     return null;
   }
 }
@@ -1153,19 +1159,45 @@ async function downloadDriveFileBuffer(fileId: string, gid?: string): Promise<Bu
     throw new Error('Identifiant Google Drive invalide');
   }
 
-  // 1. Export Google Sheets (CSV avec gid ou XLSX)
+  const cacheKey = `${fileId}:${gid || 'default'}`;
   const exportUrl = gid
     ? `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv&gid=${encodeURIComponent(gid)}&_t=${Date.now()}`
     : `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${Date.now()}`;
-  const buf1 = await fetchDriveCandidate(exportUrl, `export(${fileId})`);
-  if (buf1) return buf1;
-
-  // 2. Téléchargement direct Drive
   const directUrl = `https://drive.google.com/uc?export=download&id=${fileId}&confirm=t`;
-  const buf2 = await fetchDriveCandidate(directUrl, `uc(${fileId})`);
-  if (buf2) return buf2;
 
-  // 3. Repli format=xlsx si gid avait échoué
+  // Si un endpoint a déjà réussi précédemment pour ce fichier, l'essayer en direct en priorité
+  const preferred = preferredDriveMode.get(cacheKey);
+  if (preferred === 'export') {
+    const fast = await fetchDriveCandidate(exportUrl, `export(${fileId})`);
+    if (fast) return fast;
+  } else if (preferred === 'uc') {
+    const fast = await fetchDriveCandidate(directUrl, `uc(${fileId})`);
+    if (fast) return fast;
+  }
+
+  // Sinon, lancer export et téléchargement direct en parallèle (le plus rapide gagne immédiatement)
+  const raceCtrl = new AbortController();
+  try {
+    const winner = await Promise.any([
+      fetchDriveCandidate(exportUrl, `export(${fileId})`, raceCtrl.signal).then((b) => {
+        if (!b) throw new Error('export failed');
+        preferredDriveMode.set(cacheKey, 'export');
+        raceCtrl.abort();
+        return b;
+      }),
+      fetchDriveCandidate(directUrl, `uc(${fileId})`, raceCtrl.signal).then((b) => {
+        if (!b) throw new Error('uc failed');
+        preferredDriveMode.set(cacheKey, 'uc');
+        raceCtrl.abort();
+        return b;
+      })
+    ]);
+    return winner;
+  } catch {
+    raceCtrl.abort();
+  }
+
+  // Repli format=xlsx si gid avait échoué
   if (gid) {
     const xlsxFallbackUrl = `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${Date.now()}`;
     const buf3 = await fetchDriveCandidate(xlsxFallbackUrl, `xlsx-fallback(${fileId})`);
@@ -1514,7 +1546,7 @@ async function loadClientsIndex(clientsFileId: string, forceRefresh = false, dis
 
     if (clientBuffer) {
       try {
-        const clWb = XLSX.read(clientBuffer, { type: 'buffer' });
+        const clWb = XLSX.read(clientBuffer, { type: 'buffer', cellStyles: false, cellFormula: false, cellHTML: false, cellNF: false, bookVBA: false });
         const clSheetName = clWb.SheetNames.find(
           (s) => s.toLowerCase().includes('client') || s.toLowerCase().includes('base')
         ) || clWb.SheetNames[0];
@@ -2400,7 +2432,7 @@ async function loadFrigosPayload(fileId: string, sheetParam: string, diskOnly: b
     throw new Error('Impossible de télécharger le fichier des frigos.');
   }
 
-  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellStyles: false, cellFormula: false, cellHTML: false, cellNF: false, bookVBA: false });
   const sheetNames = workbook.SheetNames;
   let targetSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase());
   if (!targetSheetName) {
@@ -3018,12 +3050,10 @@ async function warmStartupCaches() {
       withSyncCache(`frigos:${CONFIG_DRIVE.FRIGOS_FILE_ID}:${CONFIG_DRIVE.FRIGOS_SHEET}`, false, () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, false), () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, true))
     ]);
 
-    // 2. Actualisation live en arrière-plan depuis Google Drive
-    await Promise.allSettled([
-      withSyncCache(`overview:${tasksFileId}:${clientsFileId}`, true, () => loadOverviewPayload(tasksFileId, clientsFileId, false, false)),
-      withSyncCache(`visites:${CONFIG_DRIVE.VISITES_FILE_ID}:${clientsFileId}`, true, () => loadVisitesPayload(clientsFileId, false, false)),
-      withSyncCache(`frigos:${CONFIG_DRIVE.FRIGOS_FILE_ID}:${CONFIG_DRIVE.FRIGOS_SHEET}`, true, () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, false))
-    ]);
+    // 2. Actualisation live séquentielle en arrière-plan pour préserver la réactivité CPU au démarrage
+    await withSyncCache(`overview:${tasksFileId}:${clientsFileId}`, true, () => loadOverviewPayload(tasksFileId, clientsFileId, false, false)).catch(() => {});
+    await withSyncCache(`frigos:${CONFIG_DRIVE.FRIGOS_FILE_ID}:${CONFIG_DRIVE.FRIGOS_SHEET}`, true, () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, false)).catch(() => {});
+    await withSyncCache(`visites:${CONFIG_DRIVE.VISITES_FILE_ID}:${clientsFileId}`, true, () => loadVisitesPayload(clientsFileId, false, false)).catch(() => {});
   } catch (err) {
     console.warn('[Warmup] Erreur pré-chargement:', err instanceof Error ? err.message : err);
   }

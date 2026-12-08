@@ -101,11 +101,9 @@
       "pOverview",
       "pFrigos"
     ],
-    "allowedTeamEmails": [
-      "zaineb.zarrouki@vilavi.tn"
-    ],
-    "isGlobalManager": false,
+    "allowedTeamEmails": [],
+    "isGlobalManager": true,
     "nom": "Zaineb Zarrouki",
-    "role": "Back-Office"
+    "role": "Back-Office National"
   }
 }

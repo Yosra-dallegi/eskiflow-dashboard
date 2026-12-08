@@ -1009,7 +1009,7 @@ export default function App() {
       if (data.type === 'tasks' && data.tasks) {
         const computed = computeTaskFields(data.tasks);
         setTasks(computed);
-        await storageService.saveTasks(computed);
+        storageService.saveTasks(computed).catch(() => {});
         showSyncFeedback({
           type: 'success',
           message: `Synchronisation réussie : ${data.tasks.length.toLocaleString('fr-FR')} tâches chargées.`
@@ -1017,7 +1017,7 @@ export default function App() {
       } else if (data.type === 'frigos' && data.frigos) {
         const newFrzData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
         setFrigoData(newFrzData);
-        await storageService.saveFrigos(newFrzData);
+        storageService.saveFrigos(newFrzData).catch(() => {});
         showSyncFeedback({
           type: 'success',
           message: `Synchronisation réussie : ${data.frigos.length.toLocaleString('fr-FR')} frigos chargés.`

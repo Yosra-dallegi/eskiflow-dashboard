@@ -535,10 +535,10 @@ export const DEFAULT_CDZ_PERMISSIONS: Record<string, CdzPermissions> = {
   },
   'zaineb.zarrouki@vilavi.tn': {
     allowedModules: ['pOverview', 'pFrigos'],
-    allowedTeamEmails: ['zaineb.zarrouki@vilavi.tn'],
-    isGlobalManager: false,
+    allowedTeamEmails: [],
+    isGlobalManager: true,
     nom: 'Zaineb Zarrouki',
-    role: 'Back-Office'
+    role: 'Back-Office National'
   }
 };
 
@@ -762,8 +762,8 @@ export function isRecordAuthorizedForCdz(
   // 1. Admin : visibilité totale à 360°
   if (ADMIN_EMAILS_SET.has(em)) return true;
 
-  // 2. Vérifier si l'utilisateur a des permissions explicites avec accès 360°
-  const userPerm = hasOwnPerm(customPermissions, em);
+  // 2. Vérifier si l'utilisateur a des permissions explicites (ou par défaut) avec accès 360°
+  const userPerm = hasOwnPerm(customPermissions, em) || DEFAULT_CDZ_PERMISSIONS[em];
   if (userPerm?.isGlobalManager === true) {
     return true;
   }
