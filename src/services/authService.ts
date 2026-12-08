@@ -131,9 +131,11 @@ export async function logoutSession(): Promise<void> {
 /**
  * Définir ou changer le mot de passe d'un utilisateur (/api/auth/set-password).
  */
-export async function setUserPassword(email: string, newPassword: string): Promise<boolean> {
+export async function setUserPassword(email: string, newPassword: string): Promise<AuthResult> {
   const emailLower = normalizeEmail(email);
-  if (!emailLower || !newPassword) return false;
+  if (!emailLower || !newPassword) {
+    return { ok: false, error: 'Email et mot de passe requis.' };
+  }
 
   try {
     const res = await fetch('/api/auth/set-password', {
@@ -142,22 +144,28 @@ export async function setUserPassword(email: string, newPassword: string): Promi
       credentials: 'include',
       body: JSON.stringify({ email: emailLower, newPassword })
     });
+    const data = await safeJson(res);
     if (res.ok) {
       customEmailsCache.add(emailLower);
-      return true;
+      return { ok: true };
     }
-    return false;
+    return {
+      ok: false,
+      error: data?.error || (res.status === 401 ? 'Session expirée. Veuillez vous reconnecter.' : `Erreur serveur (${res.status}).`)
+    };
   } catch {
-    return false;
+    return { ok: false, error: 'Serveur inaccessible.' };
   }
 }
 
 /**
  * Réinitialiser le mot de passe d'un utilisateur (/api/auth/reset-password, Admin uniquement).
  */
-export async function resetUserPassword(email: string): Promise<boolean> {
+export async function resetUserPassword(email: string): Promise<AuthResult> {
   const emailLower = normalizeEmail(email);
-  if (!emailLower) return false;
+  if (!emailLower) {
+    return { ok: false, error: 'Email requis.' };
+  }
 
   try {
     const res = await fetch('/api/auth/reset-password', {
@@ -166,13 +174,17 @@ export async function resetUserPassword(email: string): Promise<boolean> {
       credentials: 'include',
       body: JSON.stringify({ email: emailLower })
     });
+    const data = await safeJson(res);
     if (res.ok) {
       customEmailsCache.delete(emailLower);
-      return true;
+      return { ok: true };
     }
-    return false;
+    return {
+      ok: false,
+      error: data?.error || (res.status === 401 ? 'Session expirée. Veuillez vous reconnecter.' : `Erreur serveur (${res.status}).`)
+    };
   } catch {
-    return false;
+    return { ok: false, error: 'Serveur inaccessible.' };
   }
 }
 

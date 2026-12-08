@@ -95,5 +95,17 @@
     "isGlobalManager": true,
     "nom": "Rafik Khefifi",
     "role": "Manager Opérations"
+  },
+  "zaineb.zarrouki@vilavi.tn": {
+    "allowedModules": [
+      "pOverview",
+      "pFrigos"
+    ],
+    "allowedTeamEmails": [
+      "zaineb.zarrouki@vilavi.tn"
+    ],
+    "isGlobalManager": false,
+    "nom": "Zaineb Zarrouki",
+    "role": "Back-Office"
   }
 }

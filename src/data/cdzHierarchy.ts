@@ -247,7 +247,8 @@ export const EMAIL_TO_NAME: Record<string, string> = {
   'mohamed.rebah@vilavi.tn': 'REBAH MOHAMED',
   'maher.benmansour@vilavi.tn': 'BEN MANSOUR MAHER',
   'abdelmajid.chouchene@vilavi.tn': 'CHOUCHENE ABDELMAJID',
-  'anis.kouki@vilavi.tn': 'KOUKI ANIS'
+  'anis.kouki@vilavi.tn': 'KOUKI ANIS',
+  'zaineb.zarrouki@vilavi.tn': 'Zaineb Zarrouki'
 };
 
 // =========================================================================
@@ -406,7 +407,7 @@ export interface SupervisorProfile {
 export interface Collaborateur {
   email: string;
   nom: string;
-  role: 'CDZ' | 'SUP' | 'PRV' | 'Direction';
+  role: 'CDZ' | 'SUP' | 'PRV' | 'Direction' | 'Back-Office';
 }
 
 export const ALL_COLLABORATORS: Collaborateur[] = [
@@ -453,7 +454,8 @@ export const ALL_COLLABORATORS: Collaborateur[] = [
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Direction' },
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
-  { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' }
+  { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' },
+  { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' }
 ];
 
 export const DEFAULT_CDZ_PERMISSIONS: Record<string, CdzPermissions> = {
@@ -530,6 +532,13 @@ export const DEFAULT_CDZ_PERMISSIONS: Record<string, CdzPermissions> = {
     isGlobalManager: true, // Vue 360° sur toutes les tâches du pays
     nom: 'Rafik Khefifi',
     role: 'Manager Opérations'
+  },
+  'zaineb.zarrouki@vilavi.tn': {
+    allowedModules: ['pOverview', 'pFrigos'],
+    allowedTeamEmails: ['zaineb.zarrouki@vilavi.tn'],
+    isGlobalManager: false,
+    nom: 'Zaineb Zarrouki',
+    role: 'Back-Office'
   }
 };
 

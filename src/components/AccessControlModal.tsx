@@ -248,6 +248,19 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
       }
     });
 
+    ALL_COLLABORATORS.forEach((c) => {
+      const em = c.email.toLowerCase();
+      if (!map.has(em)) {
+        map.set(em, {
+          email: em,
+          nom: c.nom,
+          role: c.role,
+          isManager: false,
+          isCdz: false
+        });
+      }
+    });
+
     Object.keys(localPerms).forEach((em) => {
       const lower = em.toLowerCase();
       if (!map.has(lower)) {
@@ -1394,9 +1407,14 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                         setIsUpdatingPwd(true);
                         setPwdFeedback(null);
                         try {
-                          const ok = await setUserPassword(selectedPwdEmail, newPasswordInput.trim());
+                          // Synchroniser d'abord les profils modifiés localement pour éviter toute désynchronisation avec le serveur
+                          await Promise.all([
+                            onSavePermissions(localPerms),
+                            onSaveManagersList(localManagers)
+                          ]);
+                          const result = await setUserPassword(selectedPwdEmail, newPasswordInput.trim());
                           setPwdVersion((v) => v + 1);
-                          if (ok) {
+                          if (result.ok) {
                             setPwdFeedback({
                               type: 'success',
                               message: `Nouveau mot de passe enregistré côté serveur pour ${selectedPwdEmail}.`
@@ -1405,7 +1423,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                           } else {
                             setPwdFeedback({
                               type: 'error',
-                              message: `Échec de mise à jour du mot de passe pour ${selectedPwdEmail}. Vérifiez vos droits Administrateur.`
+                              message: `Échec de mise à jour du mot de passe pour ${selectedPwdEmail} : ${result.error || 'Vérifiez votre session Administrateur.'}`
                             });
                           }
                         } finally {
@@ -1425,9 +1443,9 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                         setIsUpdatingPwd(true);
                         setPwdFeedback(null);
                         try {
-                          const ok = await resetUserPassword(selectedPwdEmail);
+                          const result = await resetUserPassword(selectedPwdEmail);
                           setPwdVersion((v) => v + 1);
-                          if (ok) {
+                          if (result.ok) {
                             setPwdFeedback({
                               type: 'success',
                               message: `Mot de passe réinitialisé au mot de passe initial (${DEFAULT_PASSWORD_HINT}) pour ${selectedPwdEmail}.`
@@ -1436,7 +1454,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                           } else {
                             setPwdFeedback({
                               type: 'error',
-                              message: `Impossible de réinitialiser le mot de passe pour ${selectedPwdEmail}.`
+                              message: `Impossible de réinitialiser le mot de passe pour ${selectedPwdEmail} : ${result.error || 'Erreur serveur.'}`
                             });
                           }
                         } finally {

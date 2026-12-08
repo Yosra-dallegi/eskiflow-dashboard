@@ -435,7 +435,8 @@ const ALL_COLLABORATORS                                                 = [
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Direction' },
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
-  { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' }
+  { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' },
+  { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' }
 ];
 
 const SUPERVISOR_TO_CDZ                                                        = {};
@@ -1804,7 +1805,21 @@ app.post('/api/auth/set-password', authStrictLimiter, requireAuth, async (req   
     return res.status(403).json({ success: false, error: 'Permission refusée' });
   }
   if (!isKnownUser(targetEmail)) {
-    return res.status(400).json({ success: false, error: 'Utilisateur inconnu' });
+    if (!req.authUser .isAdmin || !targetEmail.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Utilisateur inconnu' });
+    }
+    // Si l'Admin définit le mot de passe d'un collaborateur valide pas encore enregistré côté serveur, on initialise son profil par défaut
+    await withFileLock(PERMISSIONS_FILE, () => {
+      const currentPerms = readJsonFile                     (PERMISSIONS_FILE, {});
+      if (!Object.prototype.hasOwnProperty.call(currentPerms, targetEmail)) {
+        currentPerms[targetEmail] = {
+          allowedModules: ['pOverview', 'pFrigos'],
+          allowedTeamEmails: [targetEmail],
+          isGlobalManager: false
+        };
+        writeJsonFileAtomic(PERMISSIONS_FILE, currentPerms);
+      }
+    });
   }
   if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
     return res.status(400).json({ success: false, error: 'Le mot de passe doit contenir au moins 6 caractères' });
