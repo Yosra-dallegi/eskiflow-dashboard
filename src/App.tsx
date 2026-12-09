@@ -357,6 +357,27 @@ export default function App() {
     }
   };
 
+  const handleSessionExpired = useCallback(() => {
+    if (refreshAbortRef.current) refreshAbortRef.current.abort();
+    if (visitesAbortRef.current) visitesAbortRef.current.abort();
+    if (visitesBgTimerRef.current) {
+      clearTimeout(visitesBgTimerRef.current);
+      visitesBgTimerRef.current = null;
+    }
+    setInitialLoginEmail((prev) => prev || authUser?.email || '');
+    setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
+    setAuthUser(null);
+    setAccessMode('');
+    setSyncFeedback(null);
+    setOverviewError(null);
+    setFrigosError(null);
+    setVisitesError(null);
+    setIsSyncingDrive(false);
+    setIsSyncingOverview(false);
+    setIsSyncingFrigos(false);
+    setIsSyncingVisites(false);
+  }, [authUser?.email]);
+
   const handleLogout = useCallback(async () => {
     if (refreshAbortRef.current) refreshAbortRef.current.abort();
     if (visitesAbortRef.current) visitesAbortRef.current.abort();
@@ -444,6 +465,10 @@ export default function App() {
         signal: controller.signal
       });
       const data = await parseJsonSafe(res);
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       if (!res.ok || !data?.success) {
         throw new Error(data?.error || `Erreur serveur (${res.status}) lors de la synchronisation Visites Clients.`);
       }
@@ -488,7 +513,7 @@ export default function App() {
       }
       setIsSyncingVisites(false);
     }
-  }, [authUser, accessMode, showSyncFeedback]);
+  }, [authUser, accessMode, showSyncFeedback, handleSessionExpired]);
 
   // Chargement des Visites Clients (prioritaire sur l'onglet pVisites, différé sinon pour ne pas ralentir l'ouverture)
   useEffect(() => {
@@ -600,6 +625,12 @@ export default function App() {
           })
             .then(async (res) => {
               const data = await parseJsonSafe(res);
+              if (res.status === 401) {
+                handleSessionExpired();
+                const authErr = new Error('Authentification requise');
+                authErr.name = 'AbortError';
+                throw authErr;
+              }
               if (!res.ok || !data?.success) {
                 throw new Error(data?.error || `Erreur sync overview (${res.status})`);
               }
@@ -644,6 +675,12 @@ export default function App() {
           })
             .then(async (res) => {
               const data = await parseJsonSafe(res);
+              if (res.status === 401) {
+                handleSessionExpired();
+                const authErr = new Error('Authentification requise');
+                authErr.name = 'AbortError';
+                throw authErr;
+              }
               if (!res.ok || !data?.success) {
                 throw new Error(data?.error || `Erreur sync frigos (${res.status})`);
               }
@@ -700,7 +737,7 @@ export default function App() {
       if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
       if (currentSyncAbort) currentSyncAbort.abort();
     };
-  }, [authUser]);
+  }, [authUser, handleSessionExpired]);
 
   // ==========================================
   // ISOLATION DES DONNÉES PAR ACCÈS (SCOPED DATA)
@@ -1001,6 +1038,11 @@ export default function App() {
         signal: controller.signal
       });
       const data = await parseJsonSafe(res);
+
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
 
       if (!res.ok || !data?.success) {
         throw new Error(data?.error || `Erreur lors de la lecture des données (${res.status}).`);

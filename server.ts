@@ -647,6 +647,9 @@ function getSessionSecret(): string {
   } catch {}
 
   const generated = crypto.randomBytes(32).toString('hex');
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[Auth] Variable d\'environnement SESSION_SECRET non définie : les sessions seront invalidées lors des redémarrages du conteneur. Configurez SESSION_SECRET dans les paramètres Render.');
+  }
   try {
     writeFileAtomic(SESSION_SECRET_FILE, generated);
     try { fs.chmodSync(SESSION_SECRET_FILE, 0o600); } catch {}
