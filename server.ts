@@ -5,7 +5,6 @@ import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
-import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1460,26 +1459,9 @@ async function logSyncEvent(
 const CLIENTS_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 const SYNC_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-function sendJsonCompressed(req: Request, res: Response, payload: unknown): void {
-  const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
-  const json = JSON.stringify(payload);
-  if (!acceptEncoding.includes('gzip') || json.length <= 4096) {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.send(json);
-    return;
-  }
-  zlib.gzip(json, (err, compressed) => {
-    if (res.headersSent) return;
-    if (err) {
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.send(json);
-      return;
-    }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Vary', 'Accept-Encoding');
-    res.send(compressed);
-  });
+function sendJsonCompressed(_req: Request, res: Response, payload: unknown): void {
+  // Utiliser res.json standard : Render compresse déjà automatiquement application/json en edge gzip/br sans conflit d'en-têtes sur mobile
+  res.json(payload);
 }
 
 interface ClientsIndexResult {

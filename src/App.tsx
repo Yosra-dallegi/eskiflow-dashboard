@@ -82,10 +82,18 @@ function computeTaskFields(rawTasks: TaskItem[]): TaskItem[] {
 }
 
 async function parseJsonSafe(res: Response): Promise<any> {
+  let rawText = '';
   try {
-    return await res.json();
-  } catch {
+    rawText = await res.text();
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err;
     return null;
+  }
+  if (!rawText) return null;
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    return { _parseError: true, _contentType: res.headers.get('content-type') || '' };
   }
 }
 
@@ -470,7 +478,11 @@ export default function App() {
         return;
       }
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || `Erreur serveur (${res.status}) lors de la synchronisation Visites Clients.`);
+        if (controller.signal.aborted) return;
+        const fallbackMsg = data?._parseError
+          ? `Réponse invalide du serveur (${res.status}). Appuyez sur Réessayer.`
+          : `Erreur serveur (${res.status}) lors de la synchronisation Visites Clients.`;
+        throw new Error(data?.error || fallbackMsg);
       }
       const nextVisData: VisiteData = {
         visites: data.visites || [],
@@ -578,9 +590,11 @@ export default function App() {
 
     let cancelled = false;
     let syncInterval: ReturnType<typeof setInterval> | null = null;
-    let backgroundRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let overviewBgTimer: ReturnType<typeof setTimeout> | null = null;
+    let frigosBgTimer: ReturnType<typeof setTimeout> | null = null;
     let visibilityHandler: (() => void) | null = null;
-    let currentSyncAbort: AbortController | null = null;
+    let overviewAbort: AbortController | null = null;
+    let frigosAbort: AbortController | null = null;
 
     async function loadSavedData() {
       try {
@@ -601,21 +615,15 @@ export default function App() {
         if (!cancelled && maj) setLastMaj(maj);
 
         let lastSyncTime = Date.now();
-        let bgFollowupCount = 0;
+        let overviewBgCount = 0;
+        let frigosBgCount = 0;
 
-        const runAutoSync = (force = false) => {
+        const syncOverview = () => {
           if (cancelled) return;
-          if (!force && typeof document !== 'undefined' && document.hidden) {
-            return;
-          }
-
-          if (currentSyncAbort) {
-            currentSyncAbort.abort();
-          }
+          if (overviewAbort) overviewAbort.abort();
           const controller = new AbortController();
-          currentSyncAbort = controller;
+          overviewAbort = controller;
           lastSyncTime = Date.now();
-          let needsBackgroundFollowup = false;
 
           setIsSyncingOverview(true);
           setOverviewError(null);
@@ -624,20 +632,28 @@ export default function App() {
             signal: controller.signal
           })
             .then(async (res) => {
-              const data = await parseJsonSafe(res);
               if (res.status === 401) {
                 handleSessionExpired();
                 const authErr = new Error('Authentification requise');
                 authErr.name = 'AbortError';
                 throw authErr;
               }
+              const data = await parseJsonSafe(res);
+              if (controller.signal.aborted) {
+                const abortErr = new Error('Aborted');
+                abortErr.name = 'AbortError';
+                throw abortErr;
+              }
               if (!res.ok || !data?.success) {
-                throw new Error(data?.error || `Erreur sync overview (${res.status})`);
+                const msg = data?._parseError
+                  ? `Réponse invalide lors de la synchronisation des tâches (${res.status}).`
+                  : (data?.error || `Erreur sync overview (${res.status})`);
+                throw new Error(msg);
               }
               return data;
             })
             .then((data) => {
-              if (cancelled) return;
+              if (cancelled || controller.signal.aborted) return;
               setOverviewError(null);
               if (data.tasks) {
                 const computed = computeTaskFields(data.tasks);
@@ -648,17 +664,16 @@ export default function App() {
                   storageService.saveLastMaj(data.maj);
                 }
               }
-              if (data.backgroundRefreshing && !needsBackgroundFollowup && bgFollowupCount < 2) {
-                needsBackgroundFollowup = true;
-                bgFollowupCount += 1;
-                if (backgroundRefreshTimer) clearTimeout(backgroundRefreshTimer);
-                backgroundRefreshTimer = setTimeout(() => {
-                  if (!cancelled) runAutoSync(true);
+              if (data.backgroundRefreshing && overviewBgCount < 2) {
+                overviewBgCount += 1;
+                if (overviewBgTimer) clearTimeout(overviewBgTimer);
+                overviewBgTimer = setTimeout(() => {
+                  if (!cancelled) syncOverview();
                 }, 6000);
               }
             })
             .catch((e) => {
-              if (e?.name !== 'AbortError' && !cancelled) {
+              if (e?.name !== 'AbortError' && !controller.signal.aborted && !cancelled) {
                 console.warn('Auto-sync tasks error:', e);
                 setOverviewError(e?.message || 'Erreur lors de la synchronisation des tâches.');
               }
@@ -666,6 +681,14 @@ export default function App() {
             .finally(() => {
               if (!cancelled) setIsSyncingOverview(false);
             });
+        };
+
+        const syncFrigos = () => {
+          if (cancelled) return;
+          if (frigosAbort) frigosAbort.abort();
+          const controller = new AbortController();
+          frigosAbort = controller;
+          lastSyncTime = Date.now();
 
           setIsSyncingFrigos(true);
           setFrigosError(null);
@@ -674,37 +697,44 @@ export default function App() {
             signal: controller.signal
           })
             .then(async (res) => {
-              const data = await parseJsonSafe(res);
               if (res.status === 401) {
                 handleSessionExpired();
                 const authErr = new Error('Authentification requise');
                 authErr.name = 'AbortError';
                 throw authErr;
               }
+              const data = await parseJsonSafe(res);
+              if (controller.signal.aborted) {
+                const abortErr = new Error('Aborted');
+                abortErr.name = 'AbortError';
+                throw abortErr;
+              }
               if (!res.ok || !data?.success) {
-                throw new Error(data?.error || `Erreur sync frigos (${res.status})`);
+                const msg = data?._parseError
+                  ? `Réponse invalide lors de la synchronisation frigos (${res.status}).`
+                  : (data?.error || `Erreur sync frigos (${res.status})`);
+                throw new Error(msg);
               }
               return data;
             })
             .then((data) => {
-              if (cancelled) return;
+              if (cancelled || controller.signal.aborted) return;
               setFrigosError(null);
               if (data.frigos) {
                 const normData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
                 setFrigoData(normData);
                 storageService.saveFrigos(normData);
               }
-              if (data.backgroundRefreshing && !needsBackgroundFollowup && bgFollowupCount < 2) {
-                needsBackgroundFollowup = true;
-                bgFollowupCount += 1;
-                if (backgroundRefreshTimer) clearTimeout(backgroundRefreshTimer);
-                backgroundRefreshTimer = setTimeout(() => {
-                  if (!cancelled) runAutoSync(true);
+              if (data.backgroundRefreshing && frigosBgCount < 2) {
+                frigosBgCount += 1;
+                if (frigosBgTimer) clearTimeout(frigosBgTimer);
+                frigosBgTimer = setTimeout(() => {
+                  if (!cancelled) syncFrigos();
                 }, 6000);
               }
             })
             .catch((e) => {
-              if (e?.name !== 'AbortError' && !cancelled) {
+              if (e?.name !== 'AbortError' && !controller.signal.aborted && !cancelled) {
                 console.warn('Auto-sync frigos error:', e);
                 setFrigosError(e?.message || 'Erreur lors de la synchronisation des frigos.');
               }
@@ -712,6 +742,15 @@ export default function App() {
             .finally(() => {
               if (!cancelled) setIsSyncingFrigos(false);
             });
+        };
+
+        const runAutoSync = (force = false) => {
+          if (cancelled) return;
+          if (!force && typeof document !== 'undefined' && document.hidden) {
+            return;
+          }
+          syncOverview();
+          syncFrigos();
         };
 
         runAutoSync(true);
@@ -733,9 +772,11 @@ export default function App() {
     return () => {
       cancelled = true;
       if (syncInterval) clearInterval(syncInterval);
-      if (backgroundRefreshTimer) clearTimeout(backgroundRefreshTimer);
+      if (overviewBgTimer) clearTimeout(overviewBgTimer);
+      if (frigosBgTimer) clearTimeout(frigosBgTimer);
       if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
-      if (currentSyncAbort) currentSyncAbort.abort();
+      if (overviewAbort) overviewAbort.abort();
+      if (frigosAbort) frigosAbort.abort();
     };
   }, [authUser, handleSessionExpired]);
 
