@@ -205,6 +205,14 @@ export interface AuthUser {
   mustChangePassword?: boolean;
 }
 
+export interface FrigoMouvement {
+  date: string;
+  heure?: string;
+  serial: string;
+  codeClient: string;
+  nomClient: string;
+}
+
 export interface FrigoFilters {
   zSerial: string;
   zStatuts: string[];

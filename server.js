@@ -27,6 +27,8 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const CONFIG_DRIVE = {
   FRIGOS_FILE_ID: '1L8O1npeycGhvF-Rohc3dK67FbQMoV9oh',
   FRIGOS_SHEET: 'FREEZER_LISTING',
+  FRIGOS_MOUVEMENTS_FILE_ID: '1Cb8MOtP1-q1iOHMr2k-OB_uBtxumUrcU',
+  FRIGOS_MOUVEMENTS_SHEET: 'FREEZER_LIV',
   CLIENTS_FILE_ID: '14g_5J2EDKs48CUGGdvHGPOhnuRhmx2mw',
   TASKS_FILE_ID: process.env.TASKS_FILE_ID || '1VwA9HBrPxmdgarXdBIHEmivx1JgYfvQ3vzpEqZYCexE',
   TASKS_GID: '2091396533',
@@ -44,7 +46,7 @@ function isValidDriveId(value         )                  {
 // =========================================================================
 // DIRECTORIES & FILE PATHS
 // =========================================================================
-const DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const SERVER_DATA_DIR = path.resolve(__dirname, 'server_data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -67,6 +69,7 @@ const SYNC_EXCEL_FILE = path.resolve(DATA_DIR, 'journal_synchro_eskiflow.xlsx');
 const CLIENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'clients_base_cache.xlsx');
 const TASKS_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'eskiflow_taches.csv');
 const FRIGOS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_cache.xlsx');
+const FRIGOS_MOUVEMENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_mouvements_cache.xlsx');
 const VISITES_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'visites_cache.csv');
 const VISITES_SAMPLE_XLSX = path.resolve(SERVER_DATA_DIR, 'visite_client_sample.xlsx');
 
@@ -2774,6 +2777,266 @@ async function loadOverviewPayload(tasksFileId        , clientsFileId        , f
   };
 }
 
+                               
+               
+                 
+                 
+                     
+                    
+ 
+
+                                                              
+                 
+ 
+
+                                   
+                    
+                
+                            
+                 
+                
+                 
+                
+              
+                                                  
+ 
+
+/**
+ * Parse a movement date (Excel serial with optional fractional time, Date, or string)
+ * into ISO date (`YYYY-MM-DD`), optional `HH:MM` time, and numeric `sortTs` (ms UTC).
+ */
+function parseFrigoMouvementDate(v         )                                                   {
+  if (v === null || v === undefined || v === '') {
+    return { date: '', sortTs: 0 };
+  }
+
+  if (typeof v === 'number' && Number.isFinite(v) && v > 20000 && v < 60000) {
+    const date = isoDate(v);
+    if (!date) return { date: '', sortTs: 0 };
+    const sortTs = Math.round((v - 25569) * 86400 * 1000);
+    const dt = new Date(sortTs);
+    const hh = dt.getUTCHours();
+    const mm = dt.getUTCMinutes();
+    const ss = dt.getUTCSeconds();
+    if (hh !== 0 || mm !== 0 || ss !== 0) {
+      return {
+        date,
+        heure: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        sortTs
+      };
+    }
+    return { date, sortTs };
+  }
+
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) return { date: '', sortTs: 0 };
+    const date = isoDate(v);
+    if (!date) return { date: '', sortTs: 0 };
+    const sortTs = v.getTime();
+    const hh = v.getUTCHours();
+    const mm = v.getUTCMinutes();
+    const ss = v.getUTCSeconds();
+    if (hh !== 0 || mm !== 0 || ss !== 0) {
+      return {
+        date,
+        heure: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        sortTs
+      };
+    }
+    return { date, sortTs };
+  }
+
+  const date = isoDate(v);
+  if (!date) return { date: '', sortTs: 0 };
+  const baseMs = isoToUtcMs(date) ?? 0;
+  const str = String(v).trim();
+  const timeMatch = str.match(/(?:[T\s])(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (timeMatch) {
+    const hh = parseInt(timeMatch[1], 10);
+    const mm = parseInt(timeMatch[2], 10);
+    const ss = timeMatch[3] ? parseInt(timeMatch[3], 10) : 0;
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+      return {
+        date,
+        heure: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        sortTs: baseMs + (hh * 3600 + mm * 60 + ss) * 1000
+      };
+    }
+  }
+
+  return { date, sortTs: baseMs };
+}
+
+/**
+ * Parse FREEZER_LIV matrix rows into `bySerial` indexed arrays sorted newest-first without retaining `sortTs`.
+ */
+async function parseFrigosMouvementsRows(
+  rawData         
+)                                                                              {
+  const headers = (rawData[0] || []).map(norm);
+  const colIdx = buildHeaderIndex(headers);
+  const colAt = (name               ) => (name && colIdx[name] !== undefined ? colIdx[name] : -1);
+
+  const iDate = colAt(findCol(headers, 'date_mvt', 'date_mouvement', 'date'));
+  const iSerial = colAt(findCol(headers, 'serialnumber', ...FRZ_CHAMPS.serial));
+  const iCodeClient = colAt(findCol(headers, 'code_client', ...FRZ_CHAMPS.codeClient));
+  const iNomClient = colAt(findCol(headers, 'nom_client', ...FRZ_CHAMPS.nomClient));
+
+  const bySerialTmp                                           = Object.create(null);
+  let total = 0;
+
+  for (let r = 1; r < rawData.length; r++) {
+    if (r % 2500 === 0) await yieldToEventLoop();
+    const row = rawData[r];
+    if (!isNonEmptyRow(row)) continue;
+
+    const serialRaw = iSerial >= 0 ? row[iSerial] : row[1];
+    const serial = String(serialRaw == null ? '' : serialRaw).trim();
+    if (!serial) continue;
+
+    const parsedDate = parseFrigoMouvementDate(iDate >= 0 ? row[iDate] : row[0]);
+    const codeClient = iCodeClient >= 0 ? cleCode(row[iCodeClient]) : '';
+    const nomRaw = iNomClient >= 0 ? row[iNomClient] : '';
+    const nomClient = nomRaw == null ? '' : String(nomRaw).trim();
+
+    const entry                         = {
+      date: parsedDate.date,
+      serial,
+      codeClient,
+      nomClient,
+      sortTs: parsedDate.sortTs
+    };
+    if (parsedDate.heure) {
+      entry.heure = parsedDate.heure;
+    }
+
+    if (!bySerialTmp[serial]) {
+      bySerialTmp[serial] = [];
+    }
+    bySerialTmp[serial].push(entry);
+    total++;
+  }
+
+  const bySerial                                        = Object.create(null);
+  const serialKeys = Object.keys(bySerialTmp);
+  for (let i = 0; i < serialKeys.length; i++) {
+    if (i > 0 && i % 2500 === 0) await yieldToEventLoop();
+    const key = serialKeys[i];
+    const list = bySerialTmp[key];
+    list.sort((a, b) => b.sortTs - a.sortTs);
+    bySerial[key] = list.map(({ sortTs: _sortTs, ...clean }) => clean);
+    delete bySerialTmp[key];
+  }
+
+  return { bySerial, total };
+}
+
+function isFrigoSerialAuthorizedForUser(
+  serial        ,
+  frigos                            ,
+  authUser          
+)          {
+  if (authUser.isAdmin || authUser.isGlobalManager) return true;
+  const targetSerial = String(serial || '').trim();
+  if (!targetSerial) return false;
+  return frigos.some((f) => {
+    if (!f || String(f.serial || '').trim() !== targetSerial) return false;
+    return isRecordAuthorizedForUser(
+      {
+        chefZone: f.chefZone,
+        superviseur: f.superviseur,
+        emailCdz: f.emailCdz,
+        emailSup: f.emailSup,
+        repr: f.nomRep
+      },
+      authUser
+    );
+  });
+}
+
+async function loadFrigosMouvementsPayload(
+  fileId        ,
+  sheetParam        ,
+  diskOnly         
+)                                          {
+  const majStr = formatMajDate();
+  let buffer                = null;
+  let isLiveMouvements = false;
+
+  if (!diskOnly) {
+    try {
+      buffer = await downloadDriveFileBuffer(fileId);
+      if (buffer && buffer.length > 1000) {
+        isLiveMouvements = true;
+        try {
+          writeFileAtomic(FRIGOS_MOUVEMENTS_CACHE_XLSX, buffer);
+        } catch {}
+      }
+    } catch (err         ) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('Erreur download Drive mouvements frigos, essai du cache local:', msg);
+    }
+  }
+
+  if (!buffer && fs.existsSync(FRIGOS_MOUVEMENTS_CACHE_XLSX)) {
+    buffer = fs.readFileSync(FRIGOS_MOUVEMENTS_CACHE_XLSX);
+  }
+
+  if (!buffer) {
+    if (diskOnly) return null;
+    throw new Error('Impossible de télécharger le fichier des mouvements frigos.');
+  }
+
+  let bufToParse                = buffer;
+  buffer = null;
+
+  const { targetSheetName, bySerial, total } = await withXlsxParseLock(async () => {
+    const workbook = XLSX.read(bufToParse , { type: 'buffer', ...XLSX_READ_OPTS });
+    bufToParse = null;
+    const sheetNames = workbook.SheetNames;
+    let resolvedSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase().trim());
+    if (!resolvedSheetName) {
+      resolvedSheetName = sheetNames.find(
+        (s) => s.toLowerCase().includes('freezer_liv') || s.toLowerCase().includes('liv') || s.toLowerCase().includes('mvt')
+      );
+    }
+    if (!resolvedSheetName) resolvedSheetName = sheetNames[0];
+
+    const sheet = workbook.Sheets[resolvedSheetName];
+    if (!sheet) {
+      const notFoundErr = new Error(`Feuille '${sheetParam}' introuvable dans le classeur.`)                                   ;
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+
+    const rawData          = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+    if (!rawData || rawData.length < 2) {
+      const emptyErr = new Error('La feuille ne contient aucune ligne.')                                   ;
+      emptyErr.statusCode = 400;
+      throw emptyErr;
+    }
+
+    const parsed = await parseFrigosMouvementsRows(rawData);
+    rawData.length = 0;
+
+    return { targetSheetName: resolvedSheetName, bySerial: parsed.bySerial, total: parsed.total };
+  });
+
+  return {
+    _isLive: isLiveMouvements,
+    success: true,
+    type: 'frigos-mouvements',
+    fileId,
+    sheet: targetSheetName,
+    source: isLiveMouvements
+      ? `Google Drive (${fileId} - ${targetSheetName})`
+      : `Cache local Mouvements Frigos (${targetSheetName})`,
+    total,
+    maj: majStr,
+    bySerial
+  };
+}
+
 async function loadFrigosPayload(fileId        , sheetParam        , diskOnly         ) {
   const startFrigos = Date.now();
   const majStr = formatMajDate();
@@ -3246,6 +3509,97 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req                 
         fileId: String(req.query.fileId || req.query.tasksFileId || (syncBaseKey === 'tasks' ? CONFIG_DRIVE.TASKS_FILE_ID : CONFIG_DRIVE.FRIGOS_FILE_ID))
       });
     }
+    const statusCode = errObj?.statusCode && errObj.statusCode >= 400 && errObj.statusCode < 600 ? errObj.statusCode : 500;
+    return res.status(statusCode).json({
+      success: false,
+      error: message
+    });
+  }
+});
+
+// =========================================================================
+// FRIGOS MOUVEMENTS HISTORY ENDPOINT (AUTH + RBAC PAR SERIAL)
+// =========================================================================
+app.get('/api/frigos/mouvements', syncLimiter, requireAuth, async (req                      , res          ) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
+  const authUser = req.authUser ;
+  if (!authUser.isAdmin && !authUser.allowedModules.includes('pFrigos')) {
+    return res.status(403).json({ success: false, error: 'Accès non autorisé à ce module' });
+  }
+
+  const serial = String(req.query.serial ?? '').trim();
+  if (!serial) {
+    return res.status(400).json({ success: false, error: 'Paramètre serial manquant' });
+  }
+
+  const forceRefresh = req.query.force === '1' || req.query.force === 'true';
+  const queryFileId = req.query.fileId ? String(req.query.fileId).trim() : '';
+
+  if (queryFileId && !isValidDriveId(queryFileId)) {
+    return res.status(400).json({ success: false, error: 'Paramètre fileId invalide' });
+  }
+  if (queryFileId && !authUser.isAdmin) {
+    return res.status(403).json({
+      success: false,
+      error: 'Seul l\'administrateur peut spécifier un fichier Drive personnalisé'
+    });
+  }
+
+  try {
+    if (!(authUser.isAdmin || authUser.isGlobalManager)) {
+      const frigosFileId = CONFIG_DRIVE.FRIGOS_FILE_ID;
+      const frigosSheet = CONFIG_DRIVE.FRIGOS_SHEET;
+      const frigosCacheKey = `frigos:${frigosFileId}:${frigosSheet}`;
+      const fullFrigosPayload = await withSyncCache(
+        frigosCacheKey,
+        false,
+        () => loadFrigosPayload(frigosFileId, frigosSheet, false),
+        () => loadFrigosPayload(frigosFileId, frigosSheet, true).catch(() => null)
+      );
+      const allFrigos        = Array.isArray(fullFrigosPayload.frigos) ? fullFrigosPayload.frigos : [];
+      if (!isFrigoSerialAuthorizedForUser(serial, allFrigos, authUser)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Accès non autorisé aux mouvements de ce frigo'
+        });
+      }
+    }
+
+    const mvtFileId = queryFileId || CONFIG_DRIVE.FRIGOS_MOUVEMENTS_FILE_ID;
+    const mvtSheetParam = String(req.query.sheet || CONFIG_DRIVE.FRIGOS_MOUVEMENTS_SHEET).trim();
+    const mvtCacheKey = `frigos-mouvements:${mvtFileId}:${mvtSheetParam}`;
+
+    const mvtPayload = await withSyncCache(
+      mvtCacheKey,
+      forceRefresh,
+      async () => {
+        const loaded = await loadFrigosMouvementsPayload(mvtFileId, mvtSheetParam, false);
+        if (!loaded) {
+          throw new Error('Impossible de télécharger le fichier des mouvements frigos.');
+        }
+        return loaded;
+      },
+      () => loadFrigosMouvementsPayload(mvtFileId, mvtSheetParam, true).catch(() => null)
+    );
+
+    const bySerial = mvtPayload.bySerial || {};
+    const mouvements = Object.prototype.hasOwnProperty.call(bySerial, serial) ? bySerial[serial] : [];
+
+    return sendJsonCompressed(req, res, {
+      success: true,
+      serial,
+      total: mouvements.length,
+      maj: mvtPayload.maj,
+      source: mvtPayload.source,
+      backgroundRefreshing: Boolean(mvtPayload.backgroundRefreshing),
+      mouvements
+    });
+  } catch (err         ) {
+    const errObj = err                                   ;
+    const message = errObj?.message || 'Erreur lors du chargement des mouvements du frigo';
     const statusCode = errObj?.statusCode && errObj.statusCode >= 400 && errObj.statusCode < 600 ? errObj.statusCode : 500;
     return res.status(statusCode).json({
       success: false,
