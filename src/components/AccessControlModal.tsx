@@ -38,7 +38,6 @@ import {
   setUserPassword,
   resetUserPassword,
   hasCustomPassword,
-  DEFAULT_PASSWORD_HINT,
   syncPasswordsStatusFromServer,
   generateMagicToken
 } from '../services/authService';
@@ -650,7 +649,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                     Nouveau Collaborateur / Compte
                   </h4>
                   <span className="text-xs text-slate-500">
-                    Mot de passe initial standard : <code className="font-mono font-bold text-blue-700">{DEFAULT_PASSWORD_HINT}</code>
+                    Mot de passe initial communiqué par l'Admin (changement requis à la 1ʳᵉ connexion)
                   </span>
                 </div>
 
@@ -1294,7 +1293,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
             <div className="bg-gradient-to-r from-blue-50 via-indigo-50 to-sky-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3">
               <KeyRound className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
               <div className="text-xs text-blue-950 leading-relaxed">
-                <strong>Gestion des mots de passe :</strong> Définissez un mot de passe personnalisé (min. 6 caractères) ou réinitialisez-le au mot de passe initial standard (<code className="bg-blue-200/80 px-1.5 py-0.5 rounded font-mono font-bold text-blue-900">{DEFAULT_PASSWORD_HINT}</code>) pour un compte n'ayant pas encore personnalisé son accès.
+                <strong>Gestion des mots de passe :</strong> Définissez un mot de passe personnalisé (min. 6 caractères) ou réinitialisez-le au mot de passe initial standard (un nouveau mot de passe personnel sera demandé à la prochaine connexion) pour un compte n'ayant pas encore personnalisé son accès.
               </div>
             </div>
 
@@ -1448,7 +1447,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                           if (result.ok) {
                             setPwdFeedback({
                               type: 'success',
-                              message: `Mot de passe réinitialisé au mot de passe initial (${DEFAULT_PASSWORD_HINT}) pour ${selectedPwdEmail}.`
+                              message: `Mot de passe réinitialisé au mot de passe initial standard pour ${selectedPwdEmail}. Un changement sera demandé à la prochaine connexion.`
                             });
                             setNewPasswordInput('');
                           } else {

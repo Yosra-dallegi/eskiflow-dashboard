@@ -158,6 +158,7 @@ function hasForbiddenKeys(value         )          {
                            
                             
                               
+                               
  
 
                        
@@ -460,14 +461,32 @@ function normName(s         )         {
     .replace(/\s+/g, ' ');
 }
 
+let managersCache                                   = undefined;
+let permissionsCache                                                    = undefined;
+let passwordsCache                                     = undefined;
+
 function getEffectiveManagers()                {
-  const saved = readJsonFile                      (MANAGERS_FILE, null);
-  return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_MANAGERS;
+  if (managersCache === undefined) {
+    const saved = readJsonFile                      (MANAGERS_FILE, null);
+    managersCache = Array.isArray(saved) && saved.length > 0 ? saved : null;
+  }
+  return managersCache || DEFAULT_MANAGERS;
 }
 
 function getEffectivePermissions()                                 {
-  const saved = readJsonFile                                       (PERMISSIONS_FILE, null);
-  return saved && typeof saved === 'object' ? saved : {};
+  if (permissionsCache === undefined) {
+    const saved = readJsonFile                                       (PERMISSIONS_FILE, null);
+    permissionsCache = saved && typeof saved === 'object' ? saved : {};
+  }
+  return permissionsCache || {};
+}
+
+function getCachedPasswords()                         {
+  if (passwordsCache === undefined) {
+    const saved = readJsonFile                        (PASSWORDS_FILE, {});
+    passwordsCache = saved && typeof saved === 'object' ? saved : {};
+  }
+  return passwordsCache;
 }
 
 function isKnownUser(emailLower        )          {
@@ -518,6 +537,9 @@ function buildAuthUser(emailLower        )           {
     ? 'Admin'
     : (userPerm?.role || mgr?.role || (cdz ? 'CDZ' : sup ? 'SUP' : collab?.role || 'Utilisateur'));
 
+  const passwords = getCachedPasswords();
+  const hasCustomPassword = Boolean(Object.prototype.hasOwnProperty.call(passwords, em) && passwords[em]);
+
   return {
     email: em,
     nom,
@@ -525,7 +547,8 @@ function buildAuthUser(emailLower        )           {
     isAdmin,
     isGlobalManager,
     canAccessVisites,
-    allowedModules: Array.from(allowedSet)
+    allowedModules: Array.from(allowedSet),
+    mustChangePassword: !hasCustomPassword
   };
 }
 
@@ -942,6 +965,7 @@ app.use((_req         , res          , next              ) => {
 const authStrictLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 30, keyPrefix: 'auth-strict' });
 const authGeneralLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 120, keyPrefix: 'auth-gen' });
 const syncLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 90, keyPrefix: 'sync' });
+const webhookLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 60, keyPrefix: 'webhook' });
 
 app.use('/api/auth', authGeneralLimiter);
 
@@ -1821,6 +1845,7 @@ app.post('/api/auth/login', authStrictLimiter, async (req         , res         
 
     const authResult = await withFileLock(PASSWORDS_FILE, () => {
       const passwords = readJsonFile                        (PASSWORDS_FILE, {});
+      passwordsCache = passwords;
       const stored = Object.prototype.hasOwnProperty.call(passwords, emailLower) ? passwords[emailLower] : undefined;
 
       if (stored) {
@@ -1831,6 +1856,7 @@ app.post('/api/auth/login', authStrictLimiter, async (req         , res         
         if (verifyLegacySha256(cleanPassword, stored)) {
           passwords[emailLower] = hashPasswordScrypt(cleanPassword);
           writeJsonFileAtomic(PASSWORDS_FILE, passwords);
+          passwordsCache = { ...passwords };
           return true;
         }
         return false;
@@ -1886,7 +1912,7 @@ app.post('/api/auth/token-login', authStrictLimiter, (req         , res         
 });
 
 app.get('/api/auth/passwords-status', requireAuth, requireAdmin, (_req                      , res          ) => {
-  const passwords = readJsonFile                        (PASSWORDS_FILE, {});
+  const passwords = getCachedPasswords();
   const customEmails = Object.keys(passwords).filter((k) => Boolean(passwords[k]));
   return res.json({ customEmails });
 });
@@ -1918,6 +1944,7 @@ app.post('/api/auth/set-password', authStrictLimiter, requireAuth, async (req   
         };
         writeJsonFileAtomic(PERMISSIONS_FILE, currentPerms);
       }
+      permissionsCache = currentPerms;
     });
   }
   if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
@@ -1929,9 +1956,14 @@ app.post('/api/auth/set-password', authStrictLimiter, requireAuth, async (req   
     const passwords = readJsonFile                        (PASSWORDS_FILE, {});
     passwords[targetEmail] = hashed;
     writeJsonFileAtomic(PASSWORDS_FILE, passwords);
+    passwordsCache = { ...passwords };
   });
 
-  return res.json({ success: true, email: targetEmail });
+  return res.json({
+    success: true,
+    email: targetEmail,
+    user: targetEmail === req.authUser .email ? buildAuthUser(targetEmail) : undefined
+  });
 });
 
 app.post('/api/auth/reset-password', authStrictLimiter, requireAuth, requireAdmin, async (req                      , res          ) => {
@@ -1948,6 +1980,7 @@ app.post('/api/auth/reset-password', authStrictLimiter, requireAuth, requireAdmi
     const passwords = readJsonFile                        (PASSWORDS_FILE, {});
     delete passwords[targetEmail];
     writeJsonFileAtomic(PASSWORDS_FILE, passwords);
+    passwordsCache = { ...passwords };
   });
 
   return res.json({ success: true, email: targetEmail });
@@ -1955,8 +1988,8 @@ app.post('/api/auth/reset-password', authStrictLimiter, requireAuth, requireAdmi
 
 // CDZ Permissions
 app.get('/api/auth/cdz-permissions', requireAuth, (_req                      , res          ) => {
-  const permissions = readJsonFile                            (PERMISSIONS_FILE, null);
-  return res.json({ permissions });
+  const saved = getEffectivePermissions();
+  return res.json({ permissions: Object.keys(saved).length > 0 ? saved : null });
 });
 
 app.post('/api/auth/cdz-permissions', requireAuth, requireAdmin, async (req                      , res          ) => {
@@ -1966,14 +1999,14 @@ app.post('/api/auth/cdz-permissions', requireAuth, requireAdmin, async (req     
   }
   await withFileLock(PERMISSIONS_FILE, () => {
     writeJsonFileAtomic(PERMISSIONS_FILE, permissions);
+    permissionsCache = { ...permissions };
   });
   return res.json({ success: true });
 });
 
 // Managers List
 app.get('/api/auth/managers', requireAuth, (_req                      , res          ) => {
-  const managers = readJsonFile                      (MANAGERS_FILE, null);
-  return res.json({ managers });
+  return res.json({ managers: managersCache !== undefined ? managersCache : readJsonFile                      (MANAGERS_FILE, null) });
 });
 
 app.post('/api/auth/managers', requireAuth, requireAdmin, async (req                      , res          ) => {
@@ -1988,6 +2021,7 @@ app.post('/api/auth/managers', requireAuth, requireAdmin, async (req            
   }
   await withFileLock(MANAGERS_FILE, () => {
     writeJsonFileAtomic(MANAGERS_FILE, managers);
+    managersCache = [...managers];
   });
   return res.json({ success: true });
 });
@@ -2685,6 +2719,13 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req                 
       return res.status(400).json({ success: false, error: 'Paramètre tasksFileId invalide' });
     }
 
+    if (!authUser.isAdmin && (queryFileId || queryClientsFileId || queryTasksFileId)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Seul l\'administrateur peut spécifier un fichier Drive personnalisé'
+      });
+    }
+
     // -------------------------------------------------------------
     // CAS 0 : VISITES CLIENTS CONFIDENTIELLES
     // -------------------------------------------------------------
@@ -2706,6 +2747,39 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req                 
         () => loadVisitesPayload(clientsFileId, forceRefresh, false),
         () => loadVisitesPayload(clientsFileId, false, true)
       );
+
+      if (!authUser.isAdmin && !authUser.isGlobalManager && result?.realisation) {
+        const savedConfig = readJsonFile                     (CONFIG_FILE, {});
+        const clientsFileId = isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
+        const { clientsIndex } = await loadClientsIndex(clientsFileId, false, false);
+        const allowedCodes = new Set        ();
+        const origRows                                     = Array.isArray(result.realisation.rows) ? result.realisation.rows : [];
+        const filteredRows                                     = [];
+        const origNoms                         = result.realisation.noms || {};
+        const filteredNoms                         = {};
+
+        for (let i = 0; i < origRows.length; i++) {
+          const row = origRows[i];
+          const code = cleCode(row[0]);
+          const unpadded = code.replace(/^0+/, '');
+          const cl = (code && clientsIndex[code]) || (unpadded && clientsIndex[unpadded]);
+          if (cl && isRecordAuthorizedForUser({ chefZone: cl.chef, repr: cl.repr }, authUser)) {
+            allowedCodes.add(row[0]);
+            filteredRows.push(row);
+          }
+        }
+        for (const code of allowedCodes) {
+          if (origNoms[code]) filteredNoms[code] = origNoms[code];
+        }
+        return sendJsonCompressed(req, res, {
+          ...result,
+          realisation: {
+            ...result.realisation,
+            rows: filteredRows,
+            noms: filteredNoms
+          }
+        });
+      }
 
       return sendJsonCompressed(req, res, result);
     }
@@ -2835,6 +2909,39 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req                 
         });
       });
 
+      if (!authUser.isAdmin && !authUser.isGlobalManager && result?.realisation) {
+        const savedConfig = readJsonFile                     (CONFIG_FILE, {});
+        const clientsFileId = isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
+        const { clientsIndex } = await loadClientsIndex(clientsFileId, false, false);
+        const allowedCodes = new Set        ();
+        const origRows                                     = Array.isArray(result.realisation.rows) ? result.realisation.rows : [];
+        const filteredRows                                     = [];
+        const origNoms                         = result.realisation.noms || {};
+        const filteredNoms                         = {};
+
+        for (let i = 0; i < origRows.length; i++) {
+          const row = origRows[i];
+          const code = cleCode(row[0]);
+          const unpadded = code.replace(/^0+/, '');
+          const cl = (code && clientsIndex[code]) || (unpadded && clientsIndex[unpadded]);
+          if (cl && isRecordAuthorizedForUser({ chefZone: cl.chef, repr: cl.repr }, authUser)) {
+            allowedCodes.add(row[0]);
+            filteredRows.push(row);
+          }
+        }
+        for (const code of allowedCodes) {
+          if (origNoms[code]) filteredNoms[code] = origNoms[code];
+        }
+        return sendJsonCompressed(req, res, {
+          ...result,
+          realisation: {
+            ...result.realisation,
+            rows: filteredRows,
+            noms: filteredNoms
+          }
+        });
+      }
+
       return sendJsonCompressed(req, res, result);
     }
 
@@ -2943,21 +3050,26 @@ app.get('/api/sync-status/excel', requireAuth, async (_req                      
 // =========================================================================
 // APPSHEET INTEGRATION ENDPOINTS
 // =========================================================================
-function verifyWebhookSecret(req         )          {
+function verifyWebhookSecret(req         )                                                              {
   const expected = (process.env.APPSHEET_WEBHOOK_SECRET || '').trim();
-  if (!expected) return true;
+  if (!expected) {
+    return { ok: false, status: 503, error: 'Webhook AppSheet désactivé : APPSHEET_WEBHOOK_SECRET non configuré.' };
+  }
 
   const authHeader = String(req.headers.authorization || '').trim();
   const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
   const headerSecret = String(req.headers['x-webhook-secret'] || req.headers['x-appsheet-secret'] || bearer || '').trim();
-  if (!headerSecret) return false;
-  return timingSafeEqualStr(headerSecret, expected);
+  if (!headerSecret || !timingSafeEqualStr(headerSecret, expected)) {
+    return { ok: false, status: 401, error: 'Secret webhook invalide' };
+  }
+  return { ok: true };
 }
 
-app.post('/api/appsheet/webhook', async (req         , res          ) => {
+app.post('/api/appsheet/webhook', webhookLimiter, async (req         , res          ) => {
   try {
-    if (!verifyWebhookSecret(req)) {
-      return res.status(401).json({ success: false, error: 'Secret webhook invalide' });
+    const authCheck = verifyWebhookSecret(req);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ success: false, error: authCheck.error });
     }
 
     const payload = req.body;
@@ -2983,7 +3095,16 @@ app.post('/api/appsheet/webhook', async (req         , res          ) => {
     const { addedCount, updatedCount, sample } = await withFileLock(TASKS_FILE, () => {
       const saved = readJsonFile                                        (TASKS_FILE, []);
       const existingTasks        = Array.isArray(saved) ? [...saved] : [...(saved.tasks || [])];
+      const taskIndexById = new Map                ();
+      for (let i = 0; i < existingTasks.length; i++) {
+        const t = existingTasks[i];
+        if (t && t.id && !taskIndexById.has(t.id)) {
+          taskIndexById.set(t.id, i);
+        }
+      }
 
+      const addedTasks        = [];
+      const addedIndexById = new Map                ();
       let added = 0;
       let updated = 0;
       let firstValid      = null;
@@ -3029,18 +3150,25 @@ app.post('/api/appsheet/webhook', async (req         , res          ) => {
         };
 
         if (!firstValid) firstValid = newTask;
-        const existingIdx = existingTasks.findIndex((t) => t && t.id === tid);
-        if (existingIdx >= 0) {
+        const existingIdx = taskIndexById.get(tid);
+        if (existingIdx !== undefined) {
           existingTasks[existingIdx] = { ...existingTasks[existingIdx], ...newTask };
           updated++;
         } else {
-          existingTasks.unshift(newTask);
-          added++;
+          const addedIdx = addedIndexById.get(tid);
+          if (addedIdx !== undefined) {
+            addedTasks[addedIdx] = { ...addedTasks[addedIdx], ...newTask };
+          } else {
+            addedIndexById.set(tid, addedTasks.length);
+            addedTasks.push(newTask);
+            added++;
+          }
         }
       }
 
       if (added > 0 || updated > 0) {
-        writeJsonFileAtomic(TASKS_FILE, { tasks: existingTasks, maj: majStr });
+        const finalTasks = addedTasks.length > 0 ? [...addedTasks.reverse(), ...existingTasks] : existingTasks;
+        writeJsonFileAtomic(TASKS_FILE, { tasks: finalTasks, maj: majStr });
         // Invalidate cached overview responses so subsequent sync-drive reads include merged tasks
         for (const key of syncResponseCache.keys()) {
           if (key.startsWith('overview:')) {

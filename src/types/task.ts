@@ -202,6 +202,7 @@ export interface AuthUser {
   isGlobalManager: boolean;
   canAccessVisites: boolean;
   allowedModules: ('pOverview' | 'pFrigos' | 'pVisites')[];
+  mustChangePassword?: boolean;
 }
 
 export interface FrigoFilters {

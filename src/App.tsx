@@ -29,6 +29,7 @@ import { VisitesTab } from './components/VisitesTab';
 import { AccessControlModal } from './components/AccessControlModal';
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
 import { LoginScreen } from './components/LoginScreen';
+import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
 import { TaskModal } from './components/TaskModal';
 import { AppSheetLinksModal } from './components/AppSheetLinksModal';
 import { PWAInstallModal } from './components/PWAInstallModal';
@@ -534,6 +535,7 @@ export default function App() {
       storageService.clearVisitesData();
       return;
     }
+    if (authUser.mustChangePassword) return;
     let cancelled = false;
     let delayedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -565,6 +567,7 @@ export default function App() {
     if (
       activeTab === 'pVisites' &&
       authUser &&
+      !authUser.mustChangePassword &&
       canAccessVisites &&
       !isSyncingVisites &&
       !visitesError &&
@@ -586,7 +589,7 @@ export default function App() {
 
   // Chargement des données : IndexedDB + /api/sync-drive uniquement (aucun CSV/XLSX statique parallèle)
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || authUser.mustChangePassword) return;
 
     let cancelled = false;
     let syncInterval: ReturnType<typeof setInterval> | null = null;
@@ -1074,7 +1077,7 @@ export default function App() {
       let endpoint = '/api/sync-drive?type=frigos&force=1';
 
       if (activeTab === 'pOverview') {
-        const storedTasksId = storageService.loadTasksFileId();
+        const storedTasksId = isAdmin ? storageService.loadTasksFileId() : '';
         endpoint = storedTasksId
           ? `/api/sync-drive?type=overview&force=1&tasksFileId=${encodeURIComponent(storedTasksId)}`
           : '/api/sync-drive?type=overview&force=1';
@@ -1188,6 +1191,17 @@ export default function App() {
       <AccessDeniedScreen
         currentEmail={accessMode}
         onBackToLogin={handleLogout}
+      />
+    );
+  }
+
+  // --- CHANGEMENT OBLIGATOIRE DU MOT DE PASSE INITIAL ---
+  if (authUser.mustChangePassword) {
+    return (
+      <ForcePasswordChangeScreen
+        user={authUser}
+        onPasswordUpdated={applyAuthenticatedUser}
+        onLogout={handleLogout}
       />
     );
   }

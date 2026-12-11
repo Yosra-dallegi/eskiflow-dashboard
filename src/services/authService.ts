@@ -7,8 +7,6 @@
 
 import type { AuthUser } from '../types/task';
 
-export const DEFAULT_PASSWORD_HINT = 'vilavi2026';
-
 export interface AuthResult {
   ok: boolean;
   user?: AuthUser;
@@ -150,7 +148,7 @@ export async function setUserPassword(email: string, newPassword: string): Promi
     const data = await safeJson(res);
     if (res.ok) {
       customEmailsCache.add(emailLower);
-      return { ok: true };
+      return { ok: true, user: data?.user as AuthUser | undefined };
     }
     return {
       ok: false,
