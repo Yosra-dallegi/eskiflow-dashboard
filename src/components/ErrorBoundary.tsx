@@ -36,10 +36,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleReset = () => {
-    try {
-      localStorage.removeItem('eskimo_paname_managers_list');
-      localStorage.removeItem('eskimo_paname_cdz_permissions');
-    } catch {}
+    storageService.clearPermissionsCache();
     window.location.reload();
   };
 

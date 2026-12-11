@@ -309,6 +309,13 @@ export const storageService = {
     } catch {}
   },
 
+  clearPermissionsCache() {
+    try {
+      localStorage.removeItem(MANAGERS_LIST_KEY);
+      localStorage.removeItem(CDZ_PERMISSIONS_KEY);
+    } catch {}
+  },
+
   async clearAll() {
     await idbClear();
     try {
