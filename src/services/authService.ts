@@ -100,7 +100,10 @@ export async function fetchCurrentSession(): Promise<AuthUser | null> {
   try {
     const res = await fetch('/api/auth/me', {
       cache: 'no-store',
-      credentials: 'include'
+      credentials: 'include',
+      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(8000)
+        : undefined
     });
     if (!res.ok) return null;
     const data = await safeJson(res);

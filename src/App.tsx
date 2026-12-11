@@ -592,6 +592,7 @@ export default function App() {
     let syncInterval: ReturnType<typeof setInterval> | null = null;
     let overviewBgTimer: ReturnType<typeof setTimeout> | null = null;
     let frigosBgTimer: ReturnType<typeof setTimeout> | null = null;
+    let deferredFrigosTimer: ReturnType<typeof setTimeout> | null = null;
     let visibilityHandler: (() => void) | null = null;
     let overviewAbort: AbortController | null = null;
     let frigosAbort: AbortController | null = null;
@@ -664,7 +665,7 @@ export default function App() {
                   storageService.saveLastMaj(data.maj);
                 }
               }
-              if (data.backgroundRefreshing && overviewBgCount < 2) {
+              if (data.backgroundRefreshing && overviewBgCount < 1) {
                 overviewBgCount += 1;
                 if (overviewBgTimer) clearTimeout(overviewBgTimer);
                 overviewBgTimer = setTimeout(() => {
@@ -725,7 +726,7 @@ export default function App() {
                 setFrigoData(normData);
                 storageService.saveFrigos(normData);
               }
-              if (data.backgroundRefreshing && frigosBgCount < 2) {
+              if (data.backgroundRefreshing && frigosBgCount < 1) {
                 frigosBgCount += 1;
                 if (frigosBgTimer) clearTimeout(frigosBgTimer);
                 frigosBgTimer = setTimeout(() => {
@@ -749,8 +750,12 @@ export default function App() {
           if (!force && typeof document !== 'undefined' && document.hidden) {
             return;
           }
+          // Charger d'abord les tâches, puis décaler frigos pour éviter de saturer mobile/serveur au démarrage
           syncOverview();
-          syncFrigos();
+          if (deferredFrigosTimer) clearTimeout(deferredFrigosTimer);
+          deferredFrigosTimer = setTimeout(() => {
+            if (!cancelled) syncFrigos();
+          }, 900);
         };
 
         runAutoSync(true);
@@ -774,6 +779,7 @@ export default function App() {
       if (syncInterval) clearInterval(syncInterval);
       if (overviewBgTimer) clearTimeout(overviewBgTimer);
       if (frigosBgTimer) clearTimeout(frigosBgTimer);
+      if (deferredFrigosTimer) clearTimeout(deferredFrigosTimer);
       if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
       if (overviewAbort) overviewAbort.abort();
       if (frigosAbort) frigosAbort.abort();

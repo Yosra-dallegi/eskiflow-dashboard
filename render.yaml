@@ -3,11 +3,13 @@ services:
     name: eskiflow
     runtime: node
     buildCommand: npm install --legacy-peer-deps && npm run build
-    startCommand: node server.js
+    startCommand: node --max-old-space-size=320 server.js
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=320
       - key: SESSION_SECRET
         generateValue: true
       - key: APPSHEET_WEBHOOK_SECRET
