@@ -1,14 +1,18 @@
-import * as XLSX from 'xlsx';
 import type { TaskItem, FrigoItem, VisiteClientRow } from '../types/task';
 import { frDate, pct } from '../utils/helpers';
 
+export interface ExportResult {
+  ok: boolean;
+  message?: string;
+}
+
 const fr = (s?: string) => (s ? frDate(s) : '');
 
-export function exportTasksExcel(list: TaskItem[]) {
+export async function exportTasksExcel(list: TaskItem[]): Promise<ExportResult> {
   if (!list.length) {
-    alert('Aucune tâche à exporter avec les filtres actuels.');
-    return;
+    return { ok: false, message: 'Aucune tâche à exporter avec les filtres actuels.' };
   }
+  const XLSX = await import('xlsx');
 
   const detail = list.slice().sort((a, b) => (a.echeance || '').localeCompare(b.echeance || '')).map(t => ({
     'ID tâche': t.id,
@@ -68,7 +72,9 @@ export function exportTasksExcel(list: TaskItem[]) {
 
   const d = new Date();
   const z = (n: number) => ('0' + n).slice(-2);
-  XLSX.writeFile(wb, `Taches_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`);
+  const fileName = `Taches_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  return { ok: true, message: `Export Excel téléchargé (${fileName}).` };
 }
 
 export const FRZ_LIBELLES: Record<string, string> = {
@@ -110,11 +116,11 @@ export const FRZ_LIBELLES: Record<string, string> = {
 
 const FRZ_DATES = ['datePremFact', 'dateDerFact', 'dateDernScan', 'date'];
 
-export function exportFrigosExcel(frigoList: FrigoItem[]) {
+export async function exportFrigosExcel(frigoList: FrigoItem[]): Promise<ExportResult> {
   if (!frigoList.length) {
-    alert('Aucun frigo à exporter avec les filtres actuels.');
-    return;
+    return { ok: false, message: 'Aucun frigo à exporter avec les filtres actuels.' };
   }
+  const XLSX = await import('xlsx');
 
   const cols = Object.keys(FRZ_LIBELLES);
   const rows = frigoList.map(f => {
@@ -133,14 +139,16 @@ export function exportFrigosExcel(frigoList: FrigoItem[]) {
 
   const d = new Date();
   const z = (n: number) => ('0' + n).slice(-2);
-  XLSX.writeFile(wb, `Frigos_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`);
+  const fileName = `Frigos_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  return { ok: true, message: `Export Excel téléchargé (${fileName}).` };
 }
 
-export function exportVisitesReconciliationExcel(rows: VisiteClientRow[]) {
+export async function exportVisitesReconciliationExcel(rows: VisiteClientRow[]): Promise<ExportResult> {
   if (!rows.length) {
-    alert('Aucun client à exporter avec les filtres actuels.');
-    return;
+    return { ok: false, message: 'Aucun client à exporter avec les filtres actuels.' };
   }
+  const XLSX = await import('xlsx');
 
   const sheetClients = rows.map((r) => ({
     'Code Client': r.code,
@@ -228,6 +236,8 @@ export function exportVisitesReconciliationExcel(rows: VisiteClientRow[]) {
 
   const d = new Date();
   const z = (n: number) => ('0' + n).slice(-2);
-  XLSX.writeFile(wb, `Conformite_Visites_Clients_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`);
+  const fileName = `Conformite_Visites_Clients_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  return { ok: true, message: `Export Excel téléchargé (${fileName}).` };
 }
 

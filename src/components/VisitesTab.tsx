@@ -131,6 +131,17 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
   onQuickFilterConformite
 }) => {
   const [selectedClient, setSelectedClient] = useState<VisiteClientRow | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!selectedClient) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedClient(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedClient]);
   const [sortBy, setSortBy] = useState<'nbVisites' | 'taux' | 'ca26' | 'derniereVisite' | 'nom'>('nbVisites');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -974,14 +985,35 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
 
           <button
             type="button"
-            onClick={() => exportVisitesReconciliationExcel(sortedRows)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer"
+            disabled={isExporting}
+            onClick={async () => {
+              setIsExporting(true);
+              setExportNotice(null);
+              try {
+                const res = await exportVisitesReconciliationExcel(sortedRows);
+                if (!res.ok && res.message) {
+                  setExportNotice(res.message);
+                }
+              } finally {
+                setIsExporting(false);
+              }
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Exporter Excel</span>
+            <span>{isExporting ? 'Export...' : 'Exporter Excel'}</span>
           </button>
         </div>
       </div>
+
+      {exportNotice && (
+        <div role="status" className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs font-medium text-amber-900 flex items-center justify-between gap-2">
+          <span>{exportNotice}</span>
+          <button type="button" onClick={() => setExportNotice(null)} className="text-amber-700 hover:text-amber-900 cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* 6 KPI Cards — Blanc épuré + Bordure ardoise fine + Badges Émeraude / Rose / Ambre */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -1600,6 +1632,9 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
       {/* Modal Détail Client */}
       {selectedClient && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="visite-client-modal-title"
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
           onClick={() => setSelectedClient(null)}
         >
@@ -1620,7 +1655,7 @@ export const VisitesTab: React.FC<VisitesTabProps> = ({
                     {selectedClient.statutConformite}
                   </span>
                 </div>
-                <h3 className="text-base sm:text-lg font-bold mt-1.5">{selectedClient.nom}</h3>
+                <h3 id="visite-client-modal-title" className="text-base sm:text-lg font-bold mt-1.5">{selectedClient.nom}</h3>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Zone : {selectedClient.chef} · Délégation : {selectedClient.cdr} · Représentant : {selectedClient.repr}
                 </p>

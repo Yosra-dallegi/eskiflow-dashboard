@@ -71,6 +71,22 @@ async function idbGet<T>(key: string): Promise<T | null> {
   }
 }
 
+async function idbDelete(key: string): Promise<void> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB delete error'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB delete aborted'));
+      const store = tx.objectStore(STORE_NAME);
+      store.delete(key);
+    });
+  } catch (e) {
+    console.warn(`IndexedDB idbDelete(${key}) failed:`, e);
+  }
+}
+
 async function idbClear(): Promise<void> {
   try {
     const db = await openDB();
@@ -142,8 +158,8 @@ export const storageService = {
 
   async clearVisitesData() {
     try {
-      await idbSet(VISITES_RECONCIL_KEY, null);
-      await idbSet(VISITES_KEY, null);
+      await idbDelete(VISITES_RECONCIL_KEY);
+      await idbDelete(VISITES_KEY);
     } catch {}
   },
 

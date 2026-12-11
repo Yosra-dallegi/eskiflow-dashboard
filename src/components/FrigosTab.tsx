@@ -241,7 +241,15 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
     if (layerGroup.current && mapInstance.current) {
       layerGroup.current.clearLayers();
 
-      const renderPoints = locatedFrigos.slice(0, MAX_FRIGOS_MARKERS);
+      let renderPoints = locatedFrigos;
+      if (locatedFrigos.length > MAX_FRIGOS_MARKERS) {
+        const step = locatedFrigos.length / MAX_FRIGOS_MARKERS;
+        const sampled: typeof locatedFrigos = [];
+        for (let i = 0; i < MAX_FRIGOS_MARKERS; i++) {
+          sampled.push(locatedFrigos[Math.floor(i * step)]);
+        }
+        renderPoints = sampled;
+      }
 
       renderPoints.forEach((f) => {
         const col =
@@ -270,14 +278,24 @@ export const FrigosTab: React.FC<FrigosTabProps> = ({
       });
 
       if (renderPoints.length) {
-        mapInstance.current.fitBounds(
-          renderPoints.map((f) => [f.lat!, f.lng!]),
-          { padding: [35, 35], maxZoom: 13 }
-        );
+        const allCoords = renderPoints.map((f) => [f.lat!, f.lng!] as [number, number]);
+        const tnCoords = allCoords.filter(([la, lo]) => la >= 29 && la <= 39 && lo >= 6 && lo <= 13);
+        mapInstance.current.fitBounds(tnCoords.length ? tnCoords : allCoords, { padding: [35, 35], maxZoom: 13 });
       }
 
       const timer = window.setTimeout(() => mapInstance.current?.invalidateSize(), 200);
-      return () => window.clearTimeout(timer);
+      const containerEl = mapContainerRef.current;
+      let resizeObs: ResizeObserver | null = null;
+      if (containerEl && typeof ResizeObserver !== 'undefined') {
+        resizeObs = new ResizeObserver(() => {
+          mapInstance.current?.invalidateSize();
+        });
+        resizeObs.observe(containerEl);
+      }
+      return () => {
+        window.clearTimeout(timer);
+        resizeObs?.disconnect();
+      };
     }
   }, [locatedFrigos]);
 

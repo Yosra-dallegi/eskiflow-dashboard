@@ -59,6 +59,8 @@ const MANAGERS_FILE = path.resolve(DATA_DIR, 'managers.json');
 const TASKS_FILE = path.resolve(DATA_DIR, 'tasks.json');
 const CONFIG_FILE = path.resolve(DATA_DIR, 'config.json');
 const SYNC_STATUS_FILE = path.resolve(DATA_DIR, 'sync_status.json');
+const TOKEN_VERSIONS_FILE = path.resolve(DATA_DIR, 'token_versions.json');
+const USED_NONCES_FILE = path.resolve(DATA_DIR, 'used_magic_nonces.json');
 const SESSION_SECRET_FILE = path.resolve(DATA_DIR, 'session_secret.txt');
 const SYNC_EXCEL_FILE = path.resolve(DATA_DIR, 'journal_synchro_eskiflow.xlsx');
 
@@ -124,6 +126,7 @@ function writeJsonFileAtomic(filePath        , data         )       {
     writeFileAtomic(filePath, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`Erreur écriture atomique ${filePath}:`, e);
+    throw e;
   }
 }
 
@@ -464,6 +467,25 @@ function normName(s         )         {
 let managersCache                                   = undefined;
 let permissionsCache                                                    = undefined;
 let passwordsCache                                     = undefined;
+let tokenVersionsCache                                     = undefined;
+let usedNoncesCache                                     = undefined;
+
+const DEFAULT_SERVER_PERMISSIONS                                 = {
+  'zaineb.zarrouki@vilavi.tn': {
+    allowedModules: ['pOverview', 'pFrigos'],
+    allowedTeamEmails: [],
+    isGlobalManager: true,
+    nom: 'Zaineb Zarrouki',
+    role: 'Resp. Développement Commercial'
+  },
+  'rafik.khefifi@vilavi.tn': {
+    allowedModules: ['pOverview'],
+    allowedTeamEmails: [],
+    isGlobalManager: true,
+    nom: 'Rafik Khefifi',
+    role: 'Manager Opérations'
+  }
+};
 
 function getEffectiveManagers()                {
   if (managersCache === undefined) {
@@ -478,7 +500,10 @@ function getEffectivePermissions()                                 {
     const saved = readJsonFile                                       (PERMISSIONS_FILE, null);
     permissionsCache = saved && typeof saved === 'object' ? saved : {};
   }
-  return permissionsCache || {};
+  if (Object.keys(permissionsCache).length > 0) {
+    return permissionsCache;
+  }
+  return DEFAULT_SERVER_PERMISSIONS;
 }
 
 function getCachedPasswords()                         {
@@ -487,6 +512,56 @@ function getCachedPasswords()                         {
     passwordsCache = saved && typeof saved === 'object' ? saved : {};
   }
   return passwordsCache;
+}
+
+function getUserTokenVersion(emailLower        )         {
+  if (tokenVersionsCache === undefined) {
+    const saved = readJsonFile                        (TOKEN_VERSIONS_FILE, {});
+    tokenVersionsCache = saved && typeof saved === 'object' ? saved : {};
+  }
+  const v = tokenVersionsCache[emailLower];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 1;
+}
+
+async function bumpUserTokenVersion(emailLower        )                  {
+  return await withFileLock(TOKEN_VERSIONS_FILE, () => {
+    const saved = readJsonFile                        (TOKEN_VERSIONS_FILE, {});
+    const current = typeof saved[emailLower] === 'number' && Number.isFinite(saved[emailLower]) ? saved[emailLower] : 1;
+    const next = current + 1;
+    saved[emailLower] = next;
+    writeJsonFileAtomic(TOKEN_VERSIONS_FILE, saved);
+    tokenVersionsCache = { ...saved };
+    return next;
+  });
+}
+
+function loadUsedNonces()                         {
+  if (usedNoncesCache === undefined) {
+    const saved = readJsonFile                        (USED_NONCES_FILE, {});
+    usedNoncesCache = saved && typeof saved === 'object' ? saved : {};
+  }
+  return usedNoncesCache;
+}
+
+function isMagicNonceConsumed(nonce        )          {
+  if (!nonce) return true;
+  const nonces = loadUsedNonces();
+  const exp = nonces[nonce];
+  return typeof exp === 'number' && exp > Date.now();
+}
+
+async function consumeMagicNonce(nonce        , exp        )                {
+  await withFileLock(USED_NONCES_FILE, () => {
+    const now = Date.now();
+    const saved = readJsonFile                        (USED_NONCES_FILE, {});
+    const cleaned                         = {};
+    for (const [k, v] of Object.entries(saved)) {
+      if (typeof v === 'number' && v > now) cleaned[k] = v;
+    }
+    cleaned[nonce] = exp;
+    writeJsonFileAtomic(USED_NONCES_FILE, cleaned);
+    usedNoncesCache = cleaned;
+  });
 }
 
 function isKnownUser(emailLower        )          {
@@ -685,7 +760,7 @@ function getSessionSecret()         {
 const SESSION_SECRET = getSessionSecret();
 const SESSION_COOKIE_NAME = 'eskiflow_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAGIC_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const MAGIC_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function signHmac(data        )         {
   return crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -699,8 +774,9 @@ function timingSafeEqualStr(a        , b        )          {
 }
 
 function createSessionToken(email        )         {
+  const em = email.trim().toLowerCase();
   const now = Date.now();
-  const payload = { typ: 'session', email: email.toLowerCase(), iat: now, exp: now + SESSION_TTL_MS };
+  const payload = { typ: 'session', email: em, tv: getUserTokenVersion(em), iat: now, exp: now + SESSION_TTL_MS };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = signHmac(`session:${encoded}`);
   return `${encoded}.${sig}`;
@@ -718,24 +794,32 @@ function verifySessionToken(token        )                           {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))     
                    
                      
+                  
                    
      ;
     if (parsed.typ !== 'session' || typeof parsed.email !== 'string' || typeof parsed.exp !== 'number') {
       return null;
     }
     if (parsed.exp <= Date.now()) return null;
-    return { email: parsed.email.trim().toLowerCase() };
+    const em = parsed.email.trim().toLowerCase();
+    const expectedTv = getUserTokenVersion(em);
+    if (typeof parsed.tv === 'number' && parsed.tv !== expectedTv) {
+      return null;
+    }
+    return { email: em };
   } catch {
     return null;
   }
 }
 
 function createMagicToken(email        )         {
+  const em = email.trim().toLowerCase();
   const now = Date.now();
   const payload = {
     typ: 'magic',
-    email: email.toLowerCase(),
-    nonce: crypto.randomBytes(8).toString('hex'),
+    email: em,
+    tv: getUserTokenVersion(em),
+    nonce: crypto.randomBytes(12).toString('hex'),
     iat: now,
     exp: now + MAGIC_TOKEN_TTL_MS
   };
@@ -744,7 +828,7 @@ function createMagicToken(email        )         {
   return `${encoded}.${sig}`;
 }
 
-function verifyMagicToken(token        )                           {
+function verifyMagicToken(token        )                                                       {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -756,13 +840,24 @@ function verifyMagicToken(token        )                           {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))     
                    
                      
+                  
+                     
                    
      ;
     if (parsed.typ !== 'magic' || typeof parsed.email !== 'string' || typeof parsed.exp !== 'number') {
       return null;
     }
     if (parsed.exp <= Date.now()) return null;
-    return { email: parsed.email.trim().toLowerCase() };
+    const em = parsed.email.trim().toLowerCase();
+    const expectedTv = getUserTokenVersion(em);
+    if (typeof parsed.tv === 'number' && parsed.tv !== expectedTv) {
+      return null;
+    }
+    const nonce = typeof parsed.nonce === 'string' ? parsed.nonce : '';
+    if (nonce && isMagicNonceConsumed(nonce)) {
+      return null;
+    }
+    return { email: em, nonce, exp: parsed.exp };
   } catch {
     return null;
   }
@@ -939,11 +1034,14 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '5mb' }));
 
 // Security headers middleware
-app.use((_req         , res          , next              ) => {
+app.use((req         , res          , next              ) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  if (isRequestHttps(req)) {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
   const scriptSrc = isDevEnv ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self'";
   const connectSrc = isDevEnv ? "connect-src 'self' ws: wss:" : "connect-src 'self'";
   const csp = [
@@ -1498,9 +1596,66 @@ const XLSX_READ_OPTS                      = {
   bookVBA: false
 };
 
+const yieldToEventLoop = ()                => new Promise((resolve) => setImmediate(resolve));
+
+function parseCsvMatrix(csvText        )             {
+  const clean = csvText.charCodeAt(0) === 0xfeff ? csvText.slice(1) : csvText;
+  const firstNl = clean.indexOf('\n');
+  const firstLine = firstNl >= 0 ? clean.slice(0, firstNl) : clean;
+  const semiCount = (firstLine.match(/;/g) || []).length;
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const sep = semiCount > commaCount ? ';' : ',';
+
+  const rows             = [];
+  let row           = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < clean.length && clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === sep) {
+        row.push(field);
+        field = '';
+      } else if (ch === '\r') {
+        if (i + 1 < clean.length && clean[i + 1] === '\n') i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else if (ch === '\n') {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
 let xlsxParseQueue                   = Promise.resolve();
 
-function withXlsxParseLock   (fn         )             {
+function withXlsxParseLock   (fn                      )             {
   const next = xlsxParseQueue.then(() => fn(), () => fn());
   xlsxParseQueue = next.catch(() => undefined);
   return next;
@@ -1627,7 +1782,7 @@ async function loadClientsIndex(clientsFileId        , forceRefresh = false, dis
       const bufToParse = clientBuffer;
       clientBuffer = null;
       try {
-        await withXlsxParseLock(() => {
+        await withXlsxParseLock(async () => {
           const clWb = XLSX.read(bufToParse, { type: 'buffer', ...XLSX_READ_OPTS });
           const clSheetName = clWb.SheetNames.find(
             (s) => s.toLowerCase().includes('client') || s.toLowerCase().includes('base')
@@ -1660,6 +1815,7 @@ async function loadClientsIndex(clientsFileId        , forceRefresh = false, dis
             const iGsm = colAt(findCol(clHeads, 'gsm_sys', 'gsm_fid', 'gsm'));
 
             for (let rIdx = 1; rIdx < rawClData.length; rIdx++) {
+              if (rIdx % 2500 === 0) await yieldToEventLoop();
               const r = rawClData[rIdx];
               if (!isNonEmptyRow(r)) continue;
               const code = cleCode(iCode >= 0 ? r[iCode] : '');
@@ -1833,6 +1989,26 @@ async function withSyncCache                                 (
 // =========================================================================
 // AUTHENTICATION & AUTHORIZATION ENDPOINTS
 // =========================================================================
+const loginEmailFails = new Map                                            ();
+
+function checkEmailLoginThrottle(emailLower        )         {
+  const entry = loginEmailFails.get(emailLower);
+  const now = Date.now();
+  if (!entry || entry.resetAt <= now) return 0;
+  if (entry.count >= 15) return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  return 0;
+}
+
+function recordEmailLoginFailure(emailLower        )       {
+  const now = Date.now();
+  const entry = loginEmailFails.get(emailLower);
+  if (!entry || entry.resetAt <= now) {
+    loginEmailFails.set(emailLower, { count: 1, resetAt: now + 10 * 60 * 1000 });
+  } else {
+    entry.count += 1;
+  }
+}
+
 app.post('/api/auth/login', authStrictLimiter, async (req         , res          ) => {
   try {
     const { email, password } = req.body || {};
@@ -1841,6 +2017,15 @@ app.post('/api/auth/login', authStrictLimiter, async (req         , res         
 
     if (!emailLower || !cleanPassword || !isKnownUser(emailLower)) {
       return res.status(401).json({ success: false, error: 'Email ou mot de passe incorrect' });
+    }
+
+    const retrySec = checkEmailLoginThrottle(emailLower);
+    if (retrySec > 0) {
+      res.setHeader('Retry-After', String(retrySec));
+      return res.status(429).json({
+        success: false,
+        error: 'Trop de tentatives pour ce compte. Réessayez dans quelques minutes.'
+      });
     }
 
     const authResult = await withFileLock(PASSWORDS_FILE, () => {
@@ -1867,9 +2052,11 @@ app.post('/api/auth/login', authStrictLimiter, async (req         , res         
     });
 
     if (!authResult) {
+      recordEmailLoginFailure(emailLower);
       return res.status(401).json({ success: false, error: 'Email ou mot de passe incorrect' });
     }
 
+    loginEmailFails.delete(emailLower);
     setSessionCookie(req, res, emailLower);
     return res.json({ success: true, user: buildAuthUser(emailLower) });
   } catch (err         ) {
@@ -1901,14 +2088,22 @@ app.post('/api/auth/magic-token', authStrictLimiter, requireAuth, requireAdmin, 
   return res.json({ success: true, token });
 });
 
-app.post('/api/auth/token-login', authStrictLimiter, (req         , res          ) => {
-  const { token } = req.body || {};
-  const verified = verifyMagicToken(String(token || '').trim());
-  if (!verified || !isKnownUser(verified.email)) {
-    return res.status(401).json({ success: false, error: 'Lien de connexion invalide ou expiré' });
+app.post('/api/auth/token-login', authStrictLimiter, async (req         , res          ) => {
+  try {
+    const { token } = req.body || {};
+    const verified = verifyMagicToken(String(token || '').trim());
+    if (!verified || !isKnownUser(verified.email)) {
+      return res.status(401).json({ success: false, error: 'Lien de connexion invalide, expiré ou déjà utilisé' });
+    }
+    if (verified.nonce) {
+      await consumeMagicNonce(verified.nonce, verified.exp);
+    }
+    setSessionCookie(req, res, verified.email);
+    return res.json({ success: true, user: buildAuthUser(verified.email) });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur de validation du lien';
+    return res.status(500).json({ success: false, error: msg });
   }
-  setSessionCookie(req, res, verified.email);
-  return res.json({ success: true, user: buildAuthUser(verified.email) });
 });
 
 app.get('/api/auth/passwords-status', requireAuth, requireAdmin, (_req                      , res          ) => {
@@ -1918,112 +2113,149 @@ app.get('/api/auth/passwords-status', requireAuth, requireAdmin, (_req          
 });
 
 app.post('/api/auth/set-password', authStrictLimiter, requireAuth, async (req                      , res          ) => {
-  const { email, newPassword } = req.body || {};
-  if (hasForbiddenKeys(req.body)) {
-    return res.status(400).json({ success: false, error: 'Requête invalide' });
-  }
-  const targetEmail = String(email || req.authUser?.email || '').trim().toLowerCase();
-  if (!targetEmail || targetEmail === '__proto__' || targetEmail === 'constructor' || targetEmail === 'prototype') {
-    return res.status(400).json({ success: false, error: 'Email invalide' });
-  }
-  if (!req.authUser .isAdmin && targetEmail !== req.authUser .email) {
-    return res.status(403).json({ success: false, error: 'Permission refusée' });
-  }
-  if (!isKnownUser(targetEmail)) {
-    if (!req.authUser .isAdmin || !targetEmail.includes('@')) {
-      return res.status(400).json({ success: false, error: 'Utilisateur inconnu' });
+  try {
+    const { email, newPassword, currentPassword } = req.body || {};
+    if (hasForbiddenKeys(req.body)) {
+      return res.status(400).json({ success: false, error: 'Requête invalide' });
     }
-    // Si l'Admin définit le mot de passe d'un collaborateur valide pas encore enregistré côté serveur, on initialise son profil par défaut
-    await withFileLock(PERMISSIONS_FILE, () => {
-      const currentPerms = readJsonFile                     (PERMISSIONS_FILE, {});
-      if (!Object.prototype.hasOwnProperty.call(currentPerms, targetEmail)) {
-        currentPerms[targetEmail] = {
-          allowedModules: ['pOverview', 'pFrigos'],
-          allowedTeamEmails: [targetEmail],
-          isGlobalManager: false
-        };
-        writeJsonFileAtomic(PERMISSIONS_FILE, currentPerms);
+    const targetEmail = String(email || req.authUser?.email || '').trim().toLowerCase();
+    if (!targetEmail || targetEmail === '__proto__' || targetEmail === 'constructor' || targetEmail === 'prototype') {
+      return res.status(400).json({ success: false, error: 'Email invalide' });
+    }
+    if (!req.authUser .isAdmin && targetEmail !== req.authUser .email) {
+      return res.status(403).json({ success: false, error: 'Permission refusée' });
+    }
+    if (!isKnownUser(targetEmail)) {
+      if (!req.authUser .isAdmin || !targetEmail.includes('@')) {
+        return res.status(400).json({ success: false, error: 'Utilisateur inconnu' });
       }
-      permissionsCache = currentPerms;
+      await withFileLock(PERMISSIONS_FILE, () => {
+        const currentPerms = readJsonFile                     (PERMISSIONS_FILE, {});
+        if (!Object.prototype.hasOwnProperty.call(currentPerms, targetEmail)) {
+          currentPerms[targetEmail] = {
+            allowedModules: ['pOverview', 'pFrigos'],
+            allowedTeamEmails: [targetEmail],
+            isGlobalManager: false
+          };
+          writeJsonFileAtomic(PERMISSIONS_FILE, currentPerms);
+        }
+        permissionsCache = currentPerms;
+      });
+    }
+    if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+      return res.status(400).json({ success: false, error: 'Le mot de passe doit contenir au moins 6 caractères' });
+    }
+
+    const existingPasswords = getCachedPasswords();
+    const existingHash = Object.prototype.hasOwnProperty.call(existingPasswords, targetEmail) ? existingPasswords[targetEmail] : undefined;
+    if (!req.authUser .isAdmin && existingHash) {
+      const curPwd = typeof currentPassword === 'string' ? currentPassword.trim() : '';
+      const validCurrent = existingHash.startsWith('scrypt:')
+        ? verifyScryptHash(curPwd, existingHash)
+        : verifyLegacySha256(curPwd, existingHash);
+      if (!curPwd || !validCurrent) {
+        return res.status(401).json({ success: false, error: 'Mot de passe actuel requis ou incorrect' });
+      }
+    }
+
+    const hashed = hashPasswordScrypt(newPassword.trim());
+    await withFileLock(PASSWORDS_FILE, () => {
+      const passwords = readJsonFile                        (PASSWORDS_FILE, {});
+      passwords[targetEmail] = hashed;
+      writeJsonFileAtomic(PASSWORDS_FILE, passwords);
+      passwordsCache = { ...passwords };
     });
-  }
-  if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
-    return res.status(400).json({ success: false, error: 'Le mot de passe doit contenir au moins 6 caractères' });
-  }
 
-  const hashed = hashPasswordScrypt(newPassword.trim());
-  await withFileLock(PASSWORDS_FILE, () => {
-    const passwords = readJsonFile                        (PASSWORDS_FILE, {});
-    passwords[targetEmail] = hashed;
-    writeJsonFileAtomic(PASSWORDS_FILE, passwords);
-    passwordsCache = { ...passwords };
-  });
+    await bumpUserTokenVersion(targetEmail);
+    if (targetEmail === req.authUser .email) {
+      setSessionCookie(req, res, targetEmail);
+    }
 
-  return res.json({
-    success: true,
-    email: targetEmail,
-    user: targetEmail === req.authUser .email ? buildAuthUser(targetEmail) : undefined
-  });
+    return res.json({
+      success: true,
+      email: targetEmail,
+      user: targetEmail === req.authUser .email ? buildAuthUser(targetEmail) : undefined
+    });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour du mot de passe';
+    return res.status(500).json({ success: false, error: msg });
+  }
 });
 
 app.post('/api/auth/reset-password', authStrictLimiter, requireAuth, requireAdmin, async (req                      , res          ) => {
-  const { email } = req.body || {};
-  if (hasForbiddenKeys(req.body)) {
-    return res.status(400).json({ success: false, error: 'Requête invalide' });
-  }
-  const targetEmail = String(email || '').trim().toLowerCase();
-  if (!targetEmail || targetEmail === '__proto__' || targetEmail === 'constructor' || targetEmail === 'prototype') {
-    return res.status(400).json({ success: false, error: 'Email requis' });
-  }
+  try {
+    const { email } = req.body || {};
+    if (hasForbiddenKeys(req.body)) {
+      return res.status(400).json({ success: false, error: 'Requête invalide' });
+    }
+    const targetEmail = String(email || '').trim().toLowerCase();
+    if (!targetEmail || targetEmail === '__proto__' || targetEmail === 'constructor' || targetEmail === 'prototype') {
+      return res.status(400).json({ success: false, error: 'Email requis' });
+    }
 
-  await withFileLock(PASSWORDS_FILE, () => {
-    const passwords = readJsonFile                        (PASSWORDS_FILE, {});
-    delete passwords[targetEmail];
-    writeJsonFileAtomic(PASSWORDS_FILE, passwords);
-    passwordsCache = { ...passwords };
-  });
+    await withFileLock(PASSWORDS_FILE, () => {
+      const passwords = readJsonFile                        (PASSWORDS_FILE, {});
+      delete passwords[targetEmail];
+      writeJsonFileAtomic(PASSWORDS_FILE, passwords);
+      passwordsCache = { ...passwords };
+    });
 
-  return res.json({ success: true, email: targetEmail });
+    await bumpUserTokenVersion(targetEmail);
+    return res.json({ success: true, email: targetEmail });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur réinitialisation mot de passe';
+    return res.status(500).json({ success: false, error: msg });
+  }
 });
 
-// CDZ Permissions
-app.get('/api/auth/cdz-permissions', requireAuth, (_req                      , res          ) => {
-  const saved = getEffectivePermissions();
-  return res.json({ permissions: Object.keys(saved).length > 0 ? saved : null });
+// CDZ Permissions (Admin uniquement — les collaborateurs utilisent /api/auth/me)
+app.get('/api/auth/cdz-permissions', requireAuth, requireAdmin, (_req                      , res          ) => {
+  const saved = readJsonFile                            (PERMISSIONS_FILE, null);
+  return res.json({ permissions: saved });
 });
 
 app.post('/api/auth/cdz-permissions', requireAuth, requireAdmin, async (req                      , res          ) => {
-  const { permissions } = req.body || {};
-  if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions) || hasForbiddenKeys(req.body)) {
-    return res.status(400).json({ success: false, error: 'Permissions invalides' });
+  try {
+    const { permissions } = req.body || {};
+    if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions) || hasForbiddenKeys(req.body)) {
+      return res.status(400).json({ success: false, error: 'Permissions invalides' });
+    }
+    await withFileLock(PERMISSIONS_FILE, () => {
+      writeJsonFileAtomic(PERMISSIONS_FILE, permissions);
+      permissionsCache = { ...permissions };
+    });
+    return res.json({ success: true });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur sauvegarde permissions';
+    return res.status(500).json({ success: false, error: msg });
   }
-  await withFileLock(PERMISSIONS_FILE, () => {
-    writeJsonFileAtomic(PERMISSIONS_FILE, permissions);
-    permissionsCache = { ...permissions };
-  });
-  return res.json({ success: true });
 });
 
-// Managers List
-app.get('/api/auth/managers', requireAuth, (_req                      , res          ) => {
+// Managers List (Admin uniquement)
+app.get('/api/auth/managers', requireAuth, requireAdmin, (_req                      , res          ) => {
   return res.json({ managers: managersCache !== undefined ? managersCache : readJsonFile                      (MANAGERS_FILE, null) });
 });
 
 app.post('/api/auth/managers', requireAuth, requireAdmin, async (req                      , res          ) => {
-  const { managers } = req.body || {};
-  if (!Array.isArray(managers) || hasForbiddenKeys(req.body)) {
-    return res.status(400).json({ success: false, error: 'Liste de managers invalide' });
-  }
-  for (const m of managers) {
-    if (!m || typeof m !== 'object' || typeof m.email !== 'string' || !m.email.includes('@')) {
-      return res.status(400).json({ success: false, error: 'Entrée manager invalide' });
+  try {
+    const { managers } = req.body || {};
+    if (!Array.isArray(managers) || hasForbiddenKeys(req.body)) {
+      return res.status(400).json({ success: false, error: 'Liste de managers invalide' });
     }
+    for (const m of managers) {
+      if (!m || typeof m !== 'object' || typeof m.email !== 'string' || !m.email.includes('@')) {
+        return res.status(400).json({ success: false, error: 'Entrée manager invalide' });
+      }
+    }
+    await withFileLock(MANAGERS_FILE, () => {
+      writeJsonFileAtomic(MANAGERS_FILE, managers);
+      managersCache = [...managers];
+    });
+    return res.json({ success: true });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur sauvegarde managers';
+    return res.status(500).json({ success: false, error: msg });
   }
-  await withFileLock(MANAGERS_FILE, () => {
-    writeJsonFileAtomic(MANAGERS_FILE, managers);
-    managersCache = [...managers];
-  });
-  return res.json({ success: true });
 });
 
 // =========================================================================
@@ -2148,22 +2380,32 @@ async function loadVisitesPayload(clientsFileId        , forceRefresh         , 
     if (!diskOnly) {
       try {
         const visiteBuffer = await downloadDriveFileBuffer(CONFIG_DRIVE.VISITES_FILE_ID, CONFIG_DRIVE.VISITES_GID);
-        await withXlsxParseLock(() => {
-          const csvStr = visiteBuffer.toString('utf-8');
-          const isCsv = csvStr.includes('ID_Visite') || csvStr.includes('CODE_CLIENT') || csvStr.includes(',');
-          const visWb = isCsv
-            ? XLSX.read(csvStr, { type: 'string', ...XLSX_READ_OPTS })
-            : XLSX.read(visiteBuffer, { type: 'buffer', ...XLSX_READ_OPTS });
-          const visSheetName = visWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || visWb.SheetNames[0];
-          const visSheet = visWb.Sheets[visSheetName];
-          if (visSheet) {
-            rawVisiteData = XLSX.utils.sheet_to_json(visSheet, { header: 1 });
-            visiteSourceUsed = `Google Sheet (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
+        await withXlsxParseLock(async () => {
+          const headSample = visiteBuffer.subarray(0, 300).toString('utf-8');
+          const isCsv = !headSample.startsWith('PK') && (headSample.includes('ID_Visite') || headSample.includes('CODE_CLIENT') || headSample.includes(','));
+          if (isCsv) {
+            rawVisiteData = parseCsvMatrix(visiteBuffer.toString('utf-8'));
+            visiteSourceUsed = `Google Sheet CSV (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
             isLiveVisites = rawVisiteData.length >= 2;
-            try {
-              writeFileAtomic(VISITES_CACHE_CSV, isCsv ? visiteBuffer : XLSX.utils.sheet_to_csv(visSheet));
-            } catch {}
+            if (isLiveVisites) {
+              try {
+                writeFileAtomic(VISITES_CACHE_CSV, visiteBuffer);
+              } catch {}
+            }
+          } else {
+            const visWb = XLSX.read(visiteBuffer, { type: 'buffer', ...XLSX_READ_OPTS });
+            const visSheetName = visWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || visWb.SheetNames[0];
+            const visSheet = visWb.Sheets[visSheetName];
+            if (visSheet) {
+              rawVisiteData = XLSX.utils.sheet_to_json(visSheet, { header: 1 });
+              visiteSourceUsed = `Google Sheet (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
+              isLiveVisites = rawVisiteData.length >= 2;
+              try {
+                writeFileAtomic(VISITES_CACHE_CSV, XLSX.utils.sheet_to_csv(visSheet));
+              } catch {}
+            }
           }
+          await yieldToEventLoop();
         });
       } catch (err         ) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2173,15 +2415,12 @@ async function loadVisitesPayload(clientsFileId        , forceRefresh         , 
 
     if (rawVisiteData.length < 2 && fs.existsSync(VISITES_CACHE_CSV)) {
       try {
-        await withXlsxParseLock(() => {
-          const cachedCsv = fs.readFileSync(VISITES_CACHE_CSV, 'utf-8');
-          const cachedWb = XLSX.read(cachedCsv, { type: 'string', ...XLSX_READ_OPTS });
-          const cachedSheet = cachedWb.Sheets[cachedWb.SheetNames[0]];
-          if (cachedSheet) {
-            rawVisiteData = XLSX.utils.sheet_to_json(cachedSheet, { header: 1 });
-            visiteSourceUsed = 'Cache local Visites Clients';
-          }
-        });
+        const cachedCsv = fs.readFileSync(VISITES_CACHE_CSV, 'utf-8');
+        const parsed = parseCsvMatrix(cachedCsv);
+        if (parsed.length >= 2) {
+          rawVisiteData = parsed;
+          visiteSourceUsed = 'Cache local Visites Clients';
+        }
       } catch {}
     }
 
@@ -2340,24 +2579,34 @@ async function loadOverviewPayload(tasksFileId        , clientsFileId        , f
     if (!diskOnly) {
       try {
         const taskBuffer = await downloadDriveFileBuffer(tasksFileId, CONFIG_DRIVE.TASKS_GID);
-        await withXlsxParseLock(() => {
+        await withXlsxParseLock(async () => {
           const headSample = taskBuffer.subarray(0, 200).toString('utf-8');
-          const isCsv = headSample.includes('ID_Tache') || (!headSample.startsWith('PK') && (headSample.includes(',') || headSample.includes(';')));
-          const taskWb = isCsv
-            ? XLSX.read(taskBuffer.toString('utf-8'), { type: 'string', ...XLSX_READ_OPTS })
-            : XLSX.read(taskBuffer, { type: 'buffer', ...XLSX_READ_OPTS });
-          const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
-          const taskSheet = taskWb.Sheets[taskSheetName];
-          if (taskSheet) {
-            rawTaskData = XLSX.utils.sheet_to_json(taskSheet, { header: 1 });
-            taskSourceUsed = `Google Sheet (${tasksFileId} - ${taskSheetName})`;
+          const isCsv = !headSample.startsWith('PK') && (headSample.includes('ID_Tache') || headSample.includes(',') || headSample.includes(';'));
+          if (isCsv) {
+            rawTaskData = parseCsvMatrix(taskBuffer.toString('utf-8'));
+            taskSourceUsed = `Google Sheet CSV (${tasksFileId})`;
             isLiveTasks = rawTaskData.length >= 2;
             if (isLiveTasks) {
               try {
-                writeFileAtomic(TASKS_CACHE_CSV, isCsv ? taskBuffer : XLSX.utils.sheet_to_csv(taskSheet));
+                writeFileAtomic(TASKS_CACHE_CSV, taskBuffer);
               } catch {}
             }
+          } else {
+            const taskWb = XLSX.read(taskBuffer, { type: 'buffer', ...XLSX_READ_OPTS });
+            const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
+            const taskSheet = taskWb.Sheets[taskSheetName];
+            if (taskSheet) {
+              rawTaskData = XLSX.utils.sheet_to_json(taskSheet, { header: 1 });
+              taskSourceUsed = `Google Sheet (${tasksFileId} - ${taskSheetName})`;
+              isLiveTasks = rawTaskData.length >= 2;
+              if (isLiveTasks) {
+                try {
+                  writeFileAtomic(TASKS_CACHE_CSV, XLSX.utils.sheet_to_csv(taskSheet));
+                } catch {}
+              }
+            }
           }
+          await yieldToEventLoop();
         });
       } catch (err         ) {
         taskErrorMsg = err instanceof Error ? err.message : String(err);
@@ -2404,6 +2653,16 @@ async function loadOverviewPayload(tasksFileId        , clientsFileId        , f
       const savedData = readJsonFile                                        (TASKS_FILE, []);
       const persistedList = Array.isArray(savedData) ? savedData : (savedData.tasks || []);
       if (persistedList.length > 0) {
+        if (!diskOnly) {
+          await logSyncEvent('tasks', {
+            status: 'SUCCESS',
+            records: persistedList.length,
+            matchedCount: persistedList.filter((t     ) => t.trouve).length,
+            durationMs: Date.now() - startTasks,
+            sourceUsed: 'Cache local Tasks JSON (repli)',
+            fileId: tasksFileId
+          });
+        }
         return {
           _isLive: false,
           success: true,
@@ -2426,18 +2685,11 @@ async function loadOverviewPayload(tasksFileId        , clientsFileId        , f
   // Repli sur cache disque local (server_data/eskiflow_taches.csv)
   if (rawTaskData.length < 2 && fs.existsSync(TASKS_CACHE_CSV)) {
     try {
-      await withXlsxParseLock(() => {
-        const taskWb = XLSX.read(fs.readFileSync(TASKS_CACHE_CSV, 'utf-8'), { type: 'string', ...XLSX_READ_OPTS });
-        const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
-        const taskSheet = taskWb.Sheets[taskSheetName];
-        if (taskSheet) {
-          const parsed = XLSX.utils.sheet_to_json(taskSheet, { header: 1 })           ;
-          if (parsed.length >= 2) {
-            rawTaskData = parsed;
-            taskSourceUsed = `Cache local (${path.basename(TASKS_CACHE_CSV)}) - Feuille ${taskSheetName}`;
-          }
-        }
-      });
+      const parsed = parseCsvMatrix(fs.readFileSync(TASKS_CACHE_CSV, 'utf-8'));
+      if (parsed.length >= 2) {
+        rawTaskData = parsed;
+        taskSourceUsed = `Cache local (${path.basename(TASKS_CACHE_CSV)})`;
+      }
     } catch (err         ) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`Erreur lecture ${TASKS_CACHE_CSV}:`, msg);
@@ -2554,7 +2806,7 @@ async function loadFrigosPayload(fileId        , sheetParam        , diskOnly   
   const bufToParse = buffer;
   buffer = null;
 
-  const { targetSheetName, frigos } = await withXlsxParseLock(() => {
+  const { targetSheetName, frigos } = await withXlsxParseLock(async () => {
     const workbook = XLSX.read(bufToParse, { type: 'buffer', ...XLSX_READ_OPTS });
     const sheetNames = workbook.SheetNames;
     let resolvedSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase());
@@ -2596,6 +2848,7 @@ async function loadFrigosPayload(fileId        , sheetParam        , diskOnly   
 
     const parsedFrigos        = [];
     for (let r = 1; r < rawData.length; r++) {
+      if (r % 2500 === 0) await yieldToEventLoop();
       const row = rawData[r];
       if (!isNonEmptyRow(row)) continue;
 
@@ -2668,7 +2921,9 @@ async function loadFrigosPayload(fileId        , sheetParam        , diskOnly   
       status: 'SUCCESS',
       records: frigos.length,
       durationMs: Date.now() - startFrigos,
-      sourceUsed: `Google Drive (${fileId} - ${targetSheetName})`,
+      sourceUsed: isLiveFrigos
+        ? `Google Drive (${fileId} - ${targetSheetName})`
+        : `Cache local Frigos (repli - ${targetSheetName})`,
       fileId
     });
   }
@@ -3000,9 +3255,9 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req                 
 });
 
 // =========================================================================
-// SYNC STATUS & AUDIT LOG ENDPOINTS (AUTHENTICATED)
+// SYNC STATUS & AUDIT LOG ENDPOINTS (ADMIN UNIQUEMENT)
 // =========================================================================
-app.get('/api/sync-status', requireAuth, (_req                      , res          ) => {
+app.get('/api/sync-status', requireAuth, requireAdmin, (_req                      , res          ) => {
   try {
     const data = readJsonFile                (SYNC_STATUS_FILE, getInitialSyncStatus());
     return res.json({ success: true, ...data });
@@ -3012,7 +3267,7 @@ app.get('/api/sync-status', requireAuth, (_req                      , res       
   }
 });
 
-app.get('/api/sync-status/download', requireAuth, (_req                      , res          ) => {
+app.get('/api/sync-status/download', requireAuth, requireAdmin, (_req                      , res          ) => {
   try {
     const data = readJsonFile                (SYNC_STATUS_FILE, getInitialSyncStatus());
     const jsonStr = JSON.stringify(data, null, 2);
@@ -3025,7 +3280,7 @@ app.get('/api/sync-status/download', requireAuth, (_req                      , r
   }
 });
 
-app.get('/api/sync-status/excel', requireAuth, async (_req                      , res          ) => {
+app.get('/api/sync-status/excel', requireAuth, requireAdmin, async (_req                      , res          ) => {
   try {
     if (pendingExcelPromise) {
       await pendingExcelPromise;
@@ -3240,29 +3495,39 @@ app.get('/api/tasks', requireAuth, (req                      , res          ) =>
 });
 
 app.post('/api/tasks', requireAuth, requireAdmin, async (req                      , res          ) => {
-  const { tasks, maj } = req.body || {};
-  if (!Array.isArray(tasks) || hasForbiddenKeys(req.body)) {
-    return res.status(400).json({ success: false, error: 'Format invalide' });
+  try {
+    const { tasks, maj } = req.body || {};
+    if (!Array.isArray(tasks) || hasForbiddenKeys(req.body)) {
+      return res.status(400).json({ success: false, error: 'Format invalide' });
+    }
+    const majStr = typeof maj === 'string' && maj.trim() ? maj.trim() : formatMajDate();
+    await withFileLock(TASKS_FILE, () => {
+      writeJsonFileAtomic(TASKS_FILE, { tasks, maj: majStr });
+    });
+    return res.json({ success: true, count: tasks.length });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur sauvegarde tâches';
+    return res.status(500).json({ success: false, error: msg });
   }
-  const majStr = typeof maj === 'string' && maj.trim() ? maj.trim() : formatMajDate();
-  await withFileLock(TASKS_FILE, () => {
-    writeJsonFileAtomic(TASKS_FILE, { tasks, maj: majStr });
-  });
-  return res.json({ success: true, count: tasks.length });
 });
 
 app.post('/api/config/tasks-file-id', requireAuth, requireAdmin, async (req                      , res          ) => {
-  const { tasksFileId } = req.body || {};
-  const cleaned = String(tasksFileId || '').trim();
-  if (cleaned && !isValidDriveId(cleaned)) {
-    return res.status(400).json({ success: false, error: 'Identifiant Google Drive invalide' });
+  try {
+    const { tasksFileId } = req.body || {};
+    const cleaned = String(tasksFileId || '').trim();
+    if (cleaned && !isValidDriveId(cleaned)) {
+      return res.status(400).json({ success: false, error: 'Identifiant Google Drive invalide' });
+    }
+    await withFileLock(CONFIG_FILE, () => {
+      const cfg = readJsonFile                     (CONFIG_FILE, {});
+      cfg.tasksFileId = cleaned;
+      writeJsonFileAtomic(CONFIG_FILE, cfg);
+    });
+    return res.json({ success: true, tasksFileId: cleaned });
+  } catch (err         ) {
+    const msg = err instanceof Error ? err.message : 'Erreur sauvegarde configuration';
+    return res.status(500).json({ success: false, error: msg });
   }
-  await withFileLock(CONFIG_FILE, () => {
-    const cfg = readJsonFile                     (CONFIG_FILE, {});
-    cfg.tasksFileId = cleaned;
-    writeJsonFileAtomic(CONFIG_FILE, cfg);
-  });
-  return res.json({ success: true, tasksFileId: cleaned });
 });
 
 async function warmStartupCaches() {
@@ -3330,10 +3595,39 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.use((err         , _req         , res          , _next              ) => {
+    const msg = err instanceof Error ? err.message : 'Erreur serveur interne';
+    console.error('[ExpressError]', msg);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: msg });
+    }
+  });
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Serveur prêt sur http://0.0.0.0:${PORT} (mode: ${isProd ? 'production' : 'development'})`);
     setTimeout(() => { warmStartupCaches(); }, 100);
   });
+
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal        ) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] Signal ${signal} reçu, arrêt gracieux...`);
+    try {
+      if (excelDebounceTimer) {
+        clearTimeout(excelDebounceTimer);
+        excelDebounceTimer = null;
+        await writeSyncExcelNow();
+      } else if (pendingExcelPromise) {
+        await pendingExcelPromise;
+      }
+    } catch {}
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+  process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
 }
 
 startServer();

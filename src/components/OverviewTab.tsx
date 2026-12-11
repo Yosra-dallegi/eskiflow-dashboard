@@ -368,12 +368,25 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         pts.push([la, lo]);
       });
 
-      if (pts.length) {
-        mapInstance.current.fitBounds(pts, { padding: [30, 30], maxZoom: 12 });
+      const tnPts = pts.filter(([la, lo]) => la >= 29 && la <= 39 && lo >= 6 && lo <= 13);
+      const fitPts = tnPts.length ? tnPts : pts;
+      if (fitPts.length) {
+        mapInstance.current.fitBounds(fitPts, { padding: [30, 30], maxZoom: 12 });
       }
 
       const timer = window.setTimeout(() => mapInstance.current?.invalidateSize(), 150);
-      return () => window.clearTimeout(timer);
+      const containerEl = mapContainerRef.current;
+      let resizeObs: ResizeObserver | null = null;
+      if (containerEl && typeof ResizeObserver !== 'undefined') {
+        resizeObs = new ResizeObserver(() => {
+          mapInstance.current?.invalidateSize();
+        });
+        resizeObs.observe(containerEl);
+      }
+      return () => {
+        window.clearTimeout(timer);
+        resizeObs?.disconnect();
+      };
     }
   }, [locatedClients]);
 

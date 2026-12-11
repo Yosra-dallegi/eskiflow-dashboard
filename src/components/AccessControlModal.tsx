@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   ShieldCheck,
@@ -128,77 +128,16 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  const timersRef = useRef<number[]>([]);
 
-  const showError = (msg: string) => {
-    setErrorBanner(msg);
-    setTimeout(() => setErrorBanner((curr) => (curr === msg ? null : curr)), 5000);
-  };
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
+    };
+  }, []);
 
-  const showSuccess = (msg: string, duration = 3500) => {
-    setErrorBanner(null);
-    setSavedBanner(msg);
-    setTimeout(() => setSavedBanner((curr) => (curr === msg ? null : curr)), duration);
-  };
-
-  const copyTextWithFallback = async (text: string): Promise<boolean> => {
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  };
-
-  const handleGenerateAndCopyMagicLink = async (email: string, nom: string, shouldCopy = true): Promise<string | null> => {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) return null;
-
-    setGeneratingLinkEmail(cleanEmail);
-    setErrorBanner(null);
-    try {
-      const token = await generateMagicToken(cleanEmail);
-      if (!token) {
-        showError(`Impossible de générer un lien d'accès signé pour ${nom}. Vérifiez votre session Administrateur.`);
-        return null;
-      }
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://eskiflow-dashboard.onrender.com';
-      const link = `${origin}/?token=${encodeURIComponent(token)}`;
-      setMagicLinksByEmail((prev) => ({ ...prev, [cleanEmail]: link }));
-
-      if (shouldCopy) {
-        const copied = await copyTextWithFallback(link);
-        if (copied) {
-          setCopiedLinkEmail(cleanEmail);
-          showSuccess(`Lien sécurisé généré et copié pour ${nom} !`);
-          setTimeout(() => setCopiedLinkEmail((curr) => (curr === cleanEmail ? null : curr)), 3000);
-        } else {
-          showError(`Lien sécurisé généré pour ${nom}, mais la copie automatique a été refusée. Copiez-le manuellement ci-dessous.`);
-        }
-      }
-      return link;
-    } catch {
-      showError(`Erreur réseau lors de la génération du lien pour ${nom}.`);
-      return null;
-    } finally {
-      setGeneratingLinkEmail(null);
-    }
-  };
-
-  // Build complete list of known users
-  const allUserAccounts = (() => {
+  const allUserAccounts = useMemo(() => {
     const map = new Map<string, { email: string; nom: string; role: string; isManager: boolean; isCdz: boolean }>();
 
     map.set('yosra.dallegi@vilavi.tn', {
@@ -275,7 +214,84 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
     });
 
     return Array.from(map.values());
-  })();
+  }, [localManagers, localPerms]);
+
+  if (!isOpen) return null;
+
+  const scheduleTimer = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+  };
+
+  const showError = (msg: string) => {
+    setErrorBanner(msg);
+    scheduleTimer(() => setErrorBanner((curr) => (curr === msg ? null : curr)), 5000);
+  };
+
+  const showSuccess = (msg: string, duration = 3500) => {
+    setErrorBanner(null);
+    setSavedBanner(msg);
+    scheduleTimer(() => setSavedBanner((curr) => (curr === msg ? null : curr)), duration);
+  };
+
+  const copyTextWithFallback = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleGenerateAndCopyMagicLink = async (email: string, nom: string, shouldCopy = true): Promise<string | null> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return null;
+
+    setGeneratingLinkEmail(cleanEmail);
+    setErrorBanner(null);
+    try {
+      const token = await generateMagicToken(cleanEmail);
+      if (!token) {
+        showError(`Impossible de générer un lien d'accès signé pour ${nom}. Vérifiez votre session Administrateur.`);
+        return null;
+      }
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://eskiflow-dashboard.onrender.com';
+      const link = `${origin}/?token=${encodeURIComponent(token)}`;
+      setMagicLinksByEmail((prev) => ({ ...prev, [cleanEmail]: link }));
+
+      if (shouldCopy) {
+        const copied = await copyTextWithFallback(link);
+        if (copied) {
+          setCopiedLinkEmail(cleanEmail);
+          showSuccess(`Lien sécurisé généré et copié pour ${nom} !`);
+          scheduleTimer(() => setCopiedLinkEmail((curr) => (curr === cleanEmail ? null : curr)), 3000);
+        } else {
+          showError(`Lien sécurisé généré pour ${nom}, mais la copie automatique a été refusée. Copiez-le manuellement ci-dessous.`);
+        }
+      }
+      return link;
+    } catch {
+      showError(`Erreur réseau lors de la génération du lien pour ${nom}.`);
+      return null;
+    } finally {
+      setGeneratingLinkEmail(null);
+    }
+  };
 
   const currentEditingUser = allUserAccounts.find((u) => u.email === editingEmail.toLowerCase()) || allUserAccounts[0];
   const currentEditingEmail = currentEditingUser?.email.toLowerCase() || '';
@@ -493,7 +509,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
       return;
     }
     showSuccess('Toutes les modifications de sécurité et vues ont été enregistrées avec succès !', 2000);
-    setTimeout(() => {
+    scheduleTimer(() => {
       onClose();
     }, 1200);
   };

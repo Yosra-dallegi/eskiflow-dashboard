@@ -1,7 +1,6 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense, useDeferredValue } from 'react';
 import { SlidersHorizontal, ChevronDown, Loader2, Snowflake } from 'lucide-react';
 import { AuthUser, TaskItem, FrigoData, VisiteData } from './types/task';
-import { INITIAL_TASKS, INITIAL_FRIGOS } from './data/mockData';
 import {
   CDZ_LIST,
   EMAIL_TO_NAME,
@@ -23,21 +22,29 @@ import {
 import { normalizeFrigo, filterFrigos } from './utils/helpers';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
-import { OverviewTab } from './components/OverviewTab';
-import { FrigosTab } from './components/FrigosTab';
-import { VisitesTab } from './components/VisitesTab';
-import { AccessControlModal } from './components/AccessControlModal';
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
-import { TaskModal } from './components/TaskModal';
-import { AppSheetLinksModal } from './components/AppSheetLinksModal';
-import { PWAInstallModal } from './components/PWAInstallModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { exportTasksExcel, exportFrigosExcel } from './services/exportService';
 import { storageService } from './services/storageService';
 import { useAppUpdate } from './hooks/useAppUpdate';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
+
+const OverviewTab = lazy(() => import('./components/OverviewTab').then((m) => ({ default: m.OverviewTab })));
+const FrigosTab = lazy(() => import('./components/FrigosTab').then((m) => ({ default: m.FrigosTab })));
+const VisitesTab = lazy(() => import('./components/VisitesTab').then((m) => ({ default: m.VisitesTab })));
+const AccessControlModal = lazy(() => import('./components/AccessControlModal').then((m) => ({ default: m.AccessControlModal })));
+const TaskModal = lazy(() => import('./components/TaskModal').then((m) => ({ default: m.TaskModal })));
+const AppSheetLinksModal = lazy(() => import('./components/AppSheetLinksModal').then((m) => ({ default: m.AppSheetLinksModal })));
+const PWAInstallModal = lazy(() => import('./components/PWAInstallModal').then((m) => ({ default: m.PWAInstallModal })));
+
+const TabLoadingFallback = () => (
+  <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2.5 text-slate-500 text-xs font-medium shadow-xs">
+    <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+    <span>Chargement de la vue...</span>
+  </div>
+);
 
 const SANS_CHEF = '— Non rattaché —';
 
@@ -52,10 +59,13 @@ function computeTaskFields(rawTasks: TaskItem[]): TaskItem[] {
   today.setHours(0, 0, 0, 0);
 
   return rawTasks.map((t) => {
-    const isDone = /^termin/i.test(t.statut);
+    const hasServerEstado = typeof t.done === 'boolean' && typeof t.late === 'boolean' && Boolean(t.etat);
+    const isDone = hasServerEstado ? Boolean(t.done) : /^termin/i.test(t.statut);
     const e = toDate(t.echeance);
-    const isLate = !isDone && !!e && e < today;
-    const etat: 'Terminée' | 'En attente' | 'En retard' = isDone
+    const isLate = hasServerEstado ? Boolean(t.late) : !isDone && !!e && e < today;
+    const etat: 'Terminée' | 'En attente' | 'En retard' = hasServerEstado
+      ? (t.etat as 'Terminée' | 'En attente' | 'En retard')
+      : isDone
       ? 'Terminée'
       : isLate
       ? 'En retard'
@@ -66,7 +76,9 @@ function computeTaskFields(rawTasks: TaskItem[]): TaskItem[] {
     const superviseur = t.superviseur || (cdzMatch ? rawChef : t.demandeur || '');
 
     const ecart =
-      isDone && t.dateReal && e
+      t.ecart !== undefined
+        ? t.ecart
+        : isDone && t.dateReal && e
         ? Math.round((toDate(t.dateReal)!.getTime() - e.getTime()) / 864e5)
         : null;
 
@@ -224,6 +236,10 @@ export default function App() {
   const [vVisiteurs, setVVisiteurs] = useState<string[]>([]);
   const [vSearch, setVSearch] = useState<string>('');
 
+  const deferredSearch = useDeferredValue(filterSearch);
+  const deferredZSerial = useDeferredValue(zSerial);
+  const deferredVSearch = useDeferredValue(vSearch);
+
   const applyAuthenticatedUser = useCallback((user: AuthUser) => {
     setAuthUser(user);
     setAuthError(null);
@@ -311,21 +327,27 @@ export default function App() {
   );
 
   const isGlobalUser = useMemo(() => {
-    if (!accessMode) return false;
+    if (!authUser || !accessMode) return false;
     const em = accessMode.trim().toLowerCase();
+    if (!isAdmin && em === authUser.email.toLowerCase()) {
+      return Boolean(authUser.isGlobalManager);
+    }
     const perm = cdzPermissions[em];
     if (perm && perm.isGlobalManager !== undefined) {
       return perm.isGlobalManager === true;
     }
     return (managersList || []).some((m) => m?.email && m.email.toLowerCase() === em);
-  }, [accessMode, cdzPermissions, managersList]);
+  }, [authUser, isAdmin, accessMode, cdzPermissions, managersList]);
 
   const isManager = isGlobalUser || (isAdmin && accessMode.toLowerCase() === authUser?.email.toLowerCase());
 
   const isAuthorized = useMemo(() => {
     if (!authUser || !accessMode) return false;
+    if (!isAdmin && accessMode.trim().toLowerCase() === authUser.email.toLowerCase()) {
+      return true;
+    }
     return isUserAuthorized(accessMode, managersList, cdzPermissions);
-  }, [authUser, accessMode, managersList, cdzPermissions]);
+  }, [authUser, isAdmin, accessMode, managersList, cdzPermissions]);
 
   const handleSaveCdzPermissions = async (updated: Record<string, CdzPermissions>): Promise<boolean> => {
     setCdzPermissions(updated);
@@ -414,9 +436,9 @@ export default function App() {
     setActiveTab('pOverview');
   }, []);
 
-  // Synchronisation des permissions CDZ et des Managers depuis le serveur (uniquement si authentifié)
+  // Synchronisation des permissions CDZ et des Managers depuis le serveur (Admin uniquement : les autres profils utilisent /api/auth/me)
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || !authUser.isAdmin) return;
     let cancelled = false;
 
     storageService.fetchCdzPermissions().then((perms) => {
@@ -447,13 +469,11 @@ export default function App() {
       return;
     }
     if (!isAdmin) {
-      const em = accessMode.trim().toLowerCase();
-      if (!isModuleAllowed(activeTab, em, cdzPermissions, managerEmails)) {
-        const perms = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
-        setActiveTab(perms?.allowedModules?.[0] || 'pOverview');
+      if (!authUser.allowedModules.includes(activeTab)) {
+        setActiveTab(authUser.allowedModules[0] || 'pOverview');
       }
     }
-  }, [authUser, accessMode, isAdmin, cdzPermissions, managerEmails, activeTab, canAccessVisites]);
+  }, [authUser, accessMode, isAdmin, activeTab, canAccessVisites]);
 
   // Synchronisation confidentielle des Visites Clients
   const syncVisitesFromServer = useCallback(async (showFeedback = false) => {
@@ -964,9 +984,9 @@ export default function App() {
     setVSearch('');
   };
 
-  // Filtered Tasks
+  // Filtered Tasks (recherche différée pour garder la saisie fluide)
   const filteredTasks = useMemo(() => {
-    const q = filterSearch.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const filtreClient = filterCaMin !== '' || filterCaMax !== '' || filterFid !== '';
 
     return scopedTasks.filter((t) => {
@@ -1012,7 +1032,7 @@ export default function App() {
     filterCaMin,
     filterCaMax,
     filterFid,
-    filterSearch
+    deferredSearch
   ]);
 
   const activeFiltersCount = useMemo(() => {
@@ -1137,22 +1157,32 @@ export default function App() {
     }
   };
 
-  const handleExport = () => {
-    if (activeTab === 'pOverview') {
-      exportTasksExcel(filteredTasks);
-    } else if (activeTab === 'pFrigos') {
-      const filtered = filterFrigos(scopedFrigos, {
-        zSerial,
-        zStatuts,
-        zAnnees,
-        zContrats,
-        zReps,
-        zSups,
-        zChefs,
-        zRisques,
-        zActions
-      });
-      exportFrigosExcel(filtered);
+  const handleExport = async () => {
+    try {
+      if (activeTab === 'pOverview') {
+        const res = await exportTasksExcel(filteredTasks);
+        if (!res.ok && res.message) {
+          showSyncFeedback({ type: 'error', message: res.message });
+        }
+      } else if (activeTab === 'pFrigos') {
+        const filtered = filterFrigos(scopedFrigos, {
+          zSerial,
+          zStatuts,
+          zAnnees,
+          zContrats,
+          zReps,
+          zSups,
+          zChefs,
+          zRisques,
+          zActions
+        });
+        const res = await exportFrigosExcel(filtered);
+        if (!res.ok && res.message) {
+          showSyncFeedback({ type: 'error', message: res.message });
+        }
+      }
+    } catch (err: any) {
+      showSyncFeedback({ type: 'error', message: err?.message || 'Erreur lors de la génération Excel.' });
     }
   };
 
@@ -1421,95 +1451,105 @@ export default function App() {
 
           {/* Main Content Area — each tab isolated in its own ErrorBoundary */}
           <main className="min-w-0">
-            {activeTab === 'pOverview' && (
-              <ErrorBoundary scopeLabel="Suivi des Tâches">
-                <OverviewTab
-                  tasks={filteredTasks}
-                  allTasksCount={scopedTasks.length}
-                  isLoading={isSyncingOverview || isSyncingDrive}
-                  error={overviewError}
-                  onRetry={handleRefresh}
-                  onConsultTask={handleConsultTask}
-                />
-              </ErrorBoundary>
-            )}
+            <Suspense fallback={<TabLoadingFallback />}>
+              {activeTab === 'pOverview' && (
+                <ErrorBoundary scopeLabel="Suivi des Tâches">
+                  <OverviewTab
+                    tasks={filteredTasks}
+                    allTasksCount={scopedTasks.length}
+                    isLoading={isSyncingOverview || isSyncingDrive}
+                    error={overviewError}
+                    onRetry={handleRefresh}
+                    onConsultTask={handleConsultTask}
+                  />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'pFrigos' && (
-              <ErrorBoundary scopeLabel="Suivi des Frigos">
-                <FrigosTab
-                  frigoData={scopedFrigoData}
-                  isLoading={isSyncingFrigos || isSyncingDrive}
-                  error={frigosError}
-                  onRetry={handleRefresh}
-                  zSerial={zSerial}
-                  zStatuts={zStatuts}
-                  zAnnees={zAnnees}
-                  zContrats={zContrats}
-                  zReps={zReps}
-                  zSups={zSups}
-                  zChefs={zChefs}
-                  zRisques={zRisques}
-                  zActions={zActions}
-                  onResetFilters={handleResetFrigos}
-                />
-              </ErrorBoundary>
-            )}
+              {activeTab === 'pFrigos' && (
+                <ErrorBoundary scopeLabel="Suivi des Frigos">
+                  <FrigosTab
+                    frigoData={scopedFrigoData}
+                    isLoading={isSyncingFrigos || isSyncingDrive}
+                    error={frigosError}
+                    onRetry={handleRefresh}
+                    zSerial={deferredZSerial}
+                    zStatuts={zStatuts}
+                    zAnnees={zAnnees}
+                    zContrats={zContrats}
+                    zReps={zReps}
+                    zSups={zSups}
+                    zChefs={zChefs}
+                    zRisques={zRisques}
+                    zActions={zActions}
+                    onResetFilters={handleResetFrigos}
+                  />
+                </ErrorBoundary>
+              )}
 
-            {isVisitesView && (
-              <ErrorBoundary scopeLabel="Visites Clients">
-                <VisitesTab
-                  visiteData={visiteData}
-                  isLoading={isSyncingVisites}
-                  error={visitesError}
-                  onRefresh={() => syncVisitesFromServer(true)}
-                  vDateFrom={vDateFrom}
-                  vDateTo={vDateTo}
-                  vChefs={vChefs}
-                  vCdrs={vCdrs}
-                  vReps={vReps}
-                  vStatutsClient={vStatutsClient}
-                  vClasses={vClasses}
-                  vConformites={vConformites}
-                  vVisiteurs={vVisiteurs}
-                  vSearch={vSearch}
-                  onQuickFilterConformite={setVConformites}
-                />
-              </ErrorBoundary>
-            )}
+              {isVisitesView && (
+                <ErrorBoundary scopeLabel="Visites Clients">
+                  <VisitesTab
+                    visiteData={visiteData}
+                    isLoading={isSyncingVisites}
+                    error={visitesError}
+                    onRefresh={() => syncVisitesFromServer(true)}
+                    vDateFrom={vDateFrom}
+                    vDateTo={vDateTo}
+                    vChefs={vChefs}
+                    vCdrs={vCdrs}
+                    vReps={vReps}
+                    vStatutsClient={vStatutsClient}
+                    vClasses={vClasses}
+                    vConformites={vConformites}
+                    vVisiteurs={vVisiteurs}
+                    vSearch={deferredVSearch}
+                    onQuickFilterConformite={setVConformites}
+                  />
+                </ErrorBoundary>
+              )}
+            </Suspense>
           </main>
         </div>
 
         {/* Modals */}
-        <TaskModal
-          isOpen={isTaskModalOpen}
-          onClose={() => {
-            setIsTaskModalOpen(false);
-            setViewingTask(null);
-          }}
-          task={viewingTask}
-        />
+        <Suspense fallback={null}>
+          {isTaskModalOpen && (
+            <TaskModal
+              isOpen={isTaskModalOpen}
+              onClose={() => {
+                setIsTaskModalOpen(false);
+                setViewingTask(null);
+              }}
+              task={viewingTask}
+            />
+          )}
 
-        <AppSheetLinksModal
-          isOpen={isAppSheetLinksOpen}
-          onClose={() => setIsAppSheetLinksOpen(false)}
-        />
+          {isAppSheetLinksOpen && (
+            <AppSheetLinksModal
+              isOpen={isAppSheetLinksOpen}
+              onClose={() => setIsAppSheetLinksOpen(false)}
+            />
+          )}
 
-        <PWAInstallModal
-          isOpen={isInstallModalOpen}
-          onClose={() => setIsInstallModalOpen(false)}
-        />
+          {isInstallModalOpen && (
+            <PWAInstallModal
+              isOpen={isInstallModalOpen}
+              onClose={() => setIsInstallModalOpen(false)}
+            />
+          )}
 
-        {isAdmin && (
-          <AccessControlModal
-            isOpen={isAccessModalOpen}
-            onClose={() => setIsAccessModalOpen(false)}
-            permissions={cdzPermissions}
-            onSavePermissions={handleSaveCdzPermissions}
-            onSelectAccessMode={handleAccessModeChange}
-            managersList={managersList}
-            onSaveManagersList={handleSaveManagersList}
-          />
-        )}
+          {isAdmin && isAccessModalOpen && (
+            <AccessControlModal
+              isOpen={isAccessModalOpen}
+              onClose={() => setIsAccessModalOpen(false)}
+              permissions={cdzPermissions}
+              onSavePermissions={handleSaveCdzPermissions}
+              onSelectAccessMode={handleAccessModeChange}
+              managersList={managersList}
+              onSaveManagersList={handleSaveManagersList}
+            />
+          )}
+        </Suspense>
       </div>
     </div>
   );
