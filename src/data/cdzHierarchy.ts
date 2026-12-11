@@ -225,6 +225,7 @@ export const EMAIL_TO_NAME: Record<string, string> = {
   'rafik.khefifi@vilavi.tn': 'Rafik Khefifi',
   'oubaiedallah.woissoissi@vilavi.tn': 'Oubaiedallah Woissoissi',
   'sofiene.gafsi@vilavi.tn': 'Sofiene Gafsi',
+  'adnen.belhadjyahia@vilavi.tn': 'Adnen Belhadj Yahia',
   'mohamed.jouini@vilavi.tn': 'JOUINI MOHAMED',
   'ahmed.trabelsi@vilavi.tn': 'AHMED TRABELSI',
   'dhia.manai@vilavi.tn': 'DHIA MANAI',
@@ -369,12 +370,13 @@ export function getCdzForSupervisor(supervisorOrChef?: string): { cdzEmail: stri
 
 export type ModuleKey = 'pOverview' | 'pFrigos' | 'pVisites';
 
-// Accès strictement confidentiel : uniquement Yosra Dallegi, Oubaiedallah Woissoissi et Sofiene Gafsi
+// Accès strictement confidentiel : Yosra Dallegi, Oubaiedallah Woissoissi, Sofiene Gafsi et Adnen Belhadj Yahia
 export const CONFIDENTIEL_VISITE_EMAILS: string[] = [
   'yosra.dallegi@vilavi.tn',
   'yosra.dallgi@vilavi.tn',
   'oubaiedallah.woissoissi@vilavi.tn',
-  'sofiene.gafsi@vilavi.tn'
+  'sofiene.gafsi@vilavi.tn',
+  'adnen.belhadjyahia@vilavi.tn'
 ];
 
 export function isVisitesConfidentialAuthorized(accessMode?: string | null): boolean {
@@ -454,6 +456,7 @@ export const ALL_COLLABORATORS: Collaborateur[] = [
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Direction' },
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
+  { email: 'adnen.belhadjyahia@vilavi.tn', nom: 'Adnen Belhadj Yahia', role: 'Direction' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' },
   { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' }
 ];
@@ -553,6 +556,7 @@ export const DEFAULT_MANAGERS: ManagerUser[] = [
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction Commerciale' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Manager Commercial' },
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction Générale' },
+  { email: 'adnen.belhadjyahia@vilavi.tn', nom: 'Adnen Belhadj Yahia', role: 'Direction Générale' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Manager Opérations' }
 ];
 

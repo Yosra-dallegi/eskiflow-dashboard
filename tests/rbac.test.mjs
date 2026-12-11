@@ -35,6 +35,7 @@ const rbac = await import(`data:text/javascript;base64,${Buffer.from(stripped, '
 test('Visites Confidentielles is strictly restricted to authorized executives', () => {
   const yosra = rbac.buildAuthUser('yosra.dallegi@vilavi.tn');
   const sofiene = rbac.buildAuthUser('sofiene.gafsi@vilavi.tn');
+  const adnen = rbac.buildAuthUser('adnen.belhadjyahia@vilavi.tn');
   const oubaied = rbac.buildAuthUser('oubaiedallah.woissoissi@vilavi.tn');
   const rafik = rbac.buildAuthUser('rafik.khefifi@vilavi.tn');
   const cdz = rbac.buildAuthUser('mohamed.jouini@vilavi.tn');
@@ -42,6 +43,10 @@ test('Visites Confidentielles is strictly restricted to authorized executives', 
   assert.equal(yosra.isAdmin, true);
   assert.equal(yosra.canAccessVisites, true);
   assert.equal(sofiene.canAccessVisites, true);
+  assert.equal(adnen.isAdmin, false);
+  assert.equal(adnen.isGlobalManager, true);
+  assert.equal(adnen.canAccessVisites, true);
+  assert.equal(adnen.allowedModules.includes('pVisites'), true);
   assert.equal(oubaied.canAccessVisites, true);
   assert.equal(rafik.canAccessVisites, false);
   assert.equal(cdz.canAccessVisites, false);

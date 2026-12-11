@@ -207,7 +207,8 @@ const CONFIDENTIEL_VISITE_EMAILS = [
   'yosra.dallegi@vilavi.tn',
   'yosra.dallgi@vilavi.tn',
   'oubaiedallah.woissoissi@vilavi.tn',
-  'sofiene.gafsi@vilavi.tn'
+  'sofiene.gafsi@vilavi.tn',
+  'adnen.belhadjyahia@vilavi.tn'
 ];
 
 const DEFAULT_MANAGERS                = [
@@ -215,6 +216,7 @@ const DEFAULT_MANAGERS                = [
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction Commerciale' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Manager Commercial' },
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction Générale' },
+  { email: 'adnen.belhadjyahia@vilavi.tn', nom: 'Adnen Belhadj Yahia', role: 'Direction Générale' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Manager Opérations' }
 ];
 
@@ -442,6 +444,7 @@ const ALL_COLLABORATORS                                                 = [
   { email: 'yosra.dallgi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
   { email: 'oubaiedallah.woissoissi@vilavi.tn', nom: 'Oubaiedallah Woissoissi', role: 'Direction' },
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
+  { email: 'adnen.belhadjyahia@vilavi.tn', nom: 'Adnen Belhadj Yahia', role: 'Direction' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' },
   { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' }
 ];
