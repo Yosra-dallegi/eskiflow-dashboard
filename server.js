@@ -3143,14 +3143,30 @@ async function parseFrigosInventaireRows(rawData         ) {
     let nbUrgent = 0;
     let nbNonReparable = 0;
     let nbBonEtat = 0;
+    let nbNeuf = 0;
+
+    const normDiag = (v         ) =>
+      String(v == null ? '' : v)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+
+    const isBonOuNeufDiag = (d        ) => d === 'en bon etat' || d === 'bon etat' || d === 'neuf';
 
     const tallyDiag = (val        ) => {
-      const low = val.toLowerCase();
-      if (!low) return;
-      if (low.includes('non réparable') || low.includes('non reparable')) nbNonReparable++;
-      else if (low.includes('urgent')) nbUrgent++;
-      else if (low.includes('planifier')) nbPlanifier++;
-      else if (low.includes('bon') || low.includes('neuf')) nbBonEtat++;
+      const d = normDiag(val);
+      if (!d) return;
+      if (d === 'non reparable' || d.includes('non reparable')) {
+        nbNonReparable++;
+      } else if (d.includes('urgent')) {
+        nbUrgent++;
+      } else if (d.includes('planifier')) {
+        nbPlanifier++;
+      } else if (isBonOuNeufDiag(d)) {
+        nbBonEtat++;
+        if (d === 'neuf') nbNeuf++;
+      }
     };
 
     const diagExterne                         = {};
@@ -3166,6 +3182,23 @@ async function parseFrigosInventaireRows(rawData         ) {
       diagInterne[fc.key] = val;
       tallyDiag(val);
     }
+
+    // Formule AppSheet Critique_OK & Statut_Frigo
+    const fuiteNorm = normDiag(diagInterne.fuite);
+    const compNorm = normDiag(diagInterne.compresseur);
+    const bouchNorm = normDiag(diagInterne.bouchage);
+    const critiqueOk =
+      isBonOuNeufDiag(fuiteNorm) &&
+      !compNorm.includes('non reparable') &&
+      !bouchNorm.includes('non reparable');
+
+    let statutFrigo                                                                   ;
+    if (nbNeuf === 15) statutFrigo = 'Neuf';
+    else if (nbNonReparable === 15) statutFrigo = 'Ferraille';
+    else if (nbBonEtat === 15) statutFrigo = 'Disponible';
+    else if (critiqueOk) statutFrigo = 'À réparer';
+    else if (nbBonEtat === 0) statutFrigo = 'Ferraille';
+    else statutFrigo = 'Irréparable';
 
     const statutLow = statut.toLowerCase();
     let etatGlobal                                                          = 'Bon état';
@@ -3186,12 +3219,15 @@ async function parseFrigosInventaireRows(rawData         ) {
       habillage,
       image,
       statut,
+      statutFrigo,
+      critiqueOk,
       diagExterne,
       diagInterne,
       nbPlanifier,
       nbUrgent,
       nbNonReparable,
       nbBonEtat,
+      nbNeuf,
       etatGlobal
     };
     if (parsedDate.heure) item.heure = parsedDate.heure;

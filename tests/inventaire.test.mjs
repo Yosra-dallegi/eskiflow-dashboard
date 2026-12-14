@@ -190,11 +190,16 @@ test('parseFrigosInventaireRows parses diagnostics, computes global status, and 
   assert.equal(inv2.nbUrgent, 1);
   assert.equal(inv2.nbPlanifier, 2);
   assert.equal(inv2.nbBonEtat, 12);
+  assert.equal(inv2.nbNeuf, 0);
+  assert.equal(inv2.critiqueOk, true);
+  assert.equal(inv2.statutFrigo, 'À réparer');
   assert.equal(inv2.etatGlobal, 'Urgent');
   assert.equal(inv2.heure, '14:00');
 
   const inv3 = items[1];
   assert.equal(inv3.nbNonReparable, 1);
+  assert.equal(inv3.critiqueOk, true);
+  assert.equal(inv3.statutFrigo, 'À réparer');
   assert.equal(inv3.etatGlobal, 'Non réparable');
   assert.equal(inv3.statut, 'Ferraille');
 
@@ -202,7 +207,76 @@ test('parseFrigosInventaireRows parses diagnostics, computes global status, and 
   assert.equal(inv1.utilisateur, 'iheb.ayari@vilavi.tn');
   assert.equal(inv1.depot, 'TUN');
   assert.equal(inv1.nbBonEtat, 15);
+  assert.equal(inv1.nbNeuf, 1);
+  assert.equal(inv1.critiqueOk, true);
+  assert.equal(inv1.statutFrigo, 'Disponible');
   assert.equal(inv1.etatGlobal, 'Bon état');
+});
+
+test('AppSheet Statut_Frigo branches match identically on server parser and client helper', async () => {
+  const helpersTs = fs.readFileSync(path.resolve(rootDir, 'src', 'utils', 'helpers.ts'), 'utf8');
+  const helpersJs = module.stripTypeScriptTypes(helpersTs, { mode: 'strip' });
+  const clientHelpers = await import(`data:text/javascript;base64,${Buffer.from(helpersJs, 'utf8').toString('base64')}`);
+
+  const header = [
+    'ID_Inventaire', 'Date_Inventaire', 'Utilisateur', 'Depot', 'Numero_Serie', 'Habillage', 'Image',
+    'Diagnostic Externe :',
+    'Vitre', 'Cles', 'Roues', 'Carrosserie', 'Poignees', 'Cache_Moteur', 'Afficheur', 'LED',
+    'Diagnostic Interne :',
+    'Compresseur', 'Bouchage', 'Transformateur', 'Cable', 'Fuite', 'Thermostat', 'Panne_Elec',
+    'Statut'
+  ];
+
+  const makeRow = (id, ext, intl) => [
+    id, 45800, 'bechir.h@vilavi.tn', 'TUN', `SN-${id}`, 'ESKIMO', '',
+    '', ...ext,
+    '', ...intl,
+    ''
+  ];
+
+  const allNeuf = makeRow('NEUF', Array(8).fill('Neuf'), Array(7).fill('Neuf'));
+  const allNR = makeRow('NR15', Array(8).fill('Non réparable'), Array(7).fill('Non réparable'));
+  const allBon = makeRow('DISP', Array(8).fill('En bon état'), ['Neuf', 'En bon état', 'En bon état', 'En bon état', 'En bon état', 'En bon état', 'En bon état']);
+  // Critique_OK = true (Fuite bon état, Compresseur != NR, Bouchage != NR) => À réparer
+  const critOk = makeRow('REP', ['Intervention urgente', ...Array(7).fill('En bon état')], Array(7).fill('En bon état'));
+  // Critique_OK = false (Fuite = Intervention urgente), Nb_Bon = 0 => Ferraille
+  const zeroBon = makeRow('FER0', Array(8).fill('Intervention urgente'), Array(7).fill('Intervention urgente'));
+  // Critique_OK = false (Compresseur = Non réparable), Nb_Bon > 0 => Irréparable
+  const irrComp = makeRow('IRR', Array(8).fill('En bon état'), ['Non réparable', 'En bon état', 'En bon état', 'En bon état', 'En bon état', 'En bon état', 'En bon état']);
+
+  const parsed = await mod.parseFrigosInventaireRows([header, allNeuf, allNR, allBon, critOk, zeroBon, irrComp]);
+  const byId = Object.fromEntries(parsed.map((x) => [x.id, x]));
+
+  assert.equal(byId.NEUF.nbNeuf, 15);
+  assert.equal(byId.NEUF.statutFrigo, 'Neuf');
+
+  assert.equal(byId.NR15.nbNonReparable, 15);
+  assert.equal(byId.NR15.statutFrigo, 'Ferraille');
+
+  assert.equal(byId.DISP.nbBonEtat, 15);
+  assert.equal(byId.DISP.statutFrigo, 'Disponible');
+
+  assert.equal(byId.REP.critiqueOk, true);
+  assert.equal(byId.REP.statutFrigo, 'À réparer');
+
+  assert.equal(byId.FER0.critiqueOk, false);
+  assert.equal(byId.FER0.nbBonEtat, 0);
+  assert.equal(byId.FER0.statutFrigo, 'Ferraille');
+
+  assert.equal(byId.IRR.critiqueOk, false);
+  assert.equal(byId.IRR.nbBonEtat, 14);
+  assert.equal(byId.IRR.statutFrigo, 'Irréparable');
+
+  // Vérifier que computeInventaireStatutFrigo() côté front donne exactement les mêmes résultats
+  for (const srvItem of parsed) {
+    const staleCached = { ...srvItem, statutFrigo: undefined, nbNeuf: undefined, critiqueOk: undefined };
+    const recomputed = clientHelpers.computeInventaireStatutFrigo(staleCached);
+    assert.equal(recomputed.statutFrigo, srvItem.statutFrigo);
+    assert.equal(recomputed.nbBonEtat, srvItem.nbBonEtat);
+    assert.equal(recomputed.nbNeuf, srvItem.nbNeuf);
+    assert.equal(recomputed.nbNonReparable, srvItem.nbNonReparable);
+    assert.equal(recomputed.critiqueOk, srvItem.critiqueOk);
+  }
 });
 
 test('server.js contains compiled pInventaire route and helpers', () => {

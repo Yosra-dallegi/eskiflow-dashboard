@@ -1,4 +1,4 @@
-import type { FrigoFilters, FrigoItem } from '../types/task';
+import type { FrigoFilters, FrigoInventaireItem, FrigoItem, StatutFrigoInventaire } from '../types/task';
 
 /**
  * Échappe les caractères HTML spéciaux pour prévenir les injections XSS (notamment dans Leaflet).
@@ -95,4 +95,77 @@ export function filterFrigos(frigos: FrigoItem[], filters: FrigoFilters): FrigoI
     if (zActions.length > 0 && !zActions.includes(f.actions)) return false;
     return true;
   });
+}
+
+function normDiagVal(v: unknown): string {
+  return String(v == null ? '' : v)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Calcule Nb_Bon, Nb_Neuf, Nb_NR, Critique_OK et Statut_Frigo selon la formule AppSheet officielle
+ * sur les 15 points de contrôle (8 externes + 7 internes).
+ */
+export function computeInventaireStatutFrigo(item: FrigoInventaireItem): FrigoInventaireItem {
+  const ext = item.diagExterne || ({} as FrigoInventaireItem['diagExterne']);
+  const intl = item.diagInterne || ({} as FrigoInventaireItem['diagInterne']);
+
+  const allVals = [
+    ext.vitre, ext.cles, ext.roues, ext.carrosserie, ext.poignees, ext.cacheMoteur, ext.afficheur, ext.led,
+    intl.compresseur, intl.bouchage, intl.transformateur, intl.cable, intl.fuite, intl.thermostat, intl.panneElec
+  ];
+
+  let nbBonEtat = 0;
+  let nbNeuf = 0;
+  let nbNonReparable = 0;
+  let nbUrgent = 0;
+  let nbPlanifier = 0;
+
+  const isBonOuNeuf = (d: string) => d === 'en bon etat' || d === 'bon etat' || d === 'neuf';
+
+  for (const raw of allVals) {
+    const d = normDiagVal(raw);
+    if (!d) continue;
+    if (d === 'non reparable' || d.includes('non reparable')) {
+      nbNonReparable++;
+    } else if (d.includes('urgent')) {
+      nbUrgent++;
+    } else if (d.includes('planifier')) {
+      nbPlanifier++;
+    } else if (isBonOuNeuf(d)) {
+      nbBonEtat++;
+      if (d === 'neuf') nbNeuf++;
+    }
+  }
+
+  const fuiteNorm = normDiagVal(intl.fuite);
+  const compNorm = normDiagVal(intl.compresseur);
+  const bouchNorm = normDiagVal(intl.bouchage);
+
+  const critiqueOk =
+    isBonOuNeuf(fuiteNorm) &&
+    !compNorm.includes('non reparable') &&
+    !bouchNorm.includes('non reparable');
+
+  let statutFrigo: StatutFrigoInventaire;
+  if (nbNeuf === 15) statutFrigo = 'Neuf';
+  else if (nbNonReparable === 15) statutFrigo = 'Ferraille';
+  else if (nbBonEtat === 15) statutFrigo = 'Disponible';
+  else if (critiqueOk) statutFrigo = 'À réparer';
+  else if (nbBonEtat === 0) statutFrigo = 'Ferraille';
+  else statutFrigo = 'Irréparable';
+
+  return {
+    ...item,
+    nbBonEtat,
+    nbNeuf,
+    nbNonReparable,
+    nbUrgent,
+    nbPlanifier,
+    critiqueOk,
+    statutFrigo
+  };
 }

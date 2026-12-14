@@ -21,7 +21,7 @@ import {
   loginWithToken,
   logoutSession
 } from './services/authService';
-import { normalizeFrigo, filterFrigos } from './utils/helpers';
+import { normalizeFrigo, filterFrigos, computeInventaireStatutFrigo } from './utils/helpers';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
@@ -256,6 +256,7 @@ export default function App() {
   const [iDepots, setIDepots] = useState<string[]>([]);
   const [iHabillages, setIHabillages] = useState<string[]>([]);
   const [iEtats, setIEtats] = useState<string[]>([]);
+  const [iStatutsFrigo, setIStatutsFrigo] = useState<string[]>([]);
   const [iStatuts, setIStatuts] = useState<string[]>([]);
   const [iUsers, setIUsers] = useState<string[]>([]);
 
@@ -720,7 +721,7 @@ export default function App() {
         throw new Error(data?.error || fallbackMsg);
       }
       const nextInvData: InventaireData = {
-        items: data.items || [],
+        items: (data.items || []).map(computeInventaireStatutFrigo),
         maj: data.maj || '',
         total: data.total,
         source: data.source
@@ -774,7 +775,7 @@ export default function App() {
 
     storageService.loadInventaireData().then((cached) => {
       if (!cancelled && cached && Array.isArray(cached.items) && cached.items.length > 0) {
-        setInventaireData(cached);
+        setInventaireData({ ...cached, items: cached.items.map(computeInventaireStatutFrigo) });
       }
     });
 
@@ -1182,18 +1183,20 @@ export default function App() {
 
   const filteredInventaireItems = useMemo(() => {
     const q = deferredISearch.trim().toLowerCase();
-    return (inventaireData.items || []).filter((item) => {
+    return (inventaireData.items || []).filter((rawItem) => {
+      const item = rawItem.statutFrigo ? rawItem : computeInventaireStatutFrigo(rawItem);
       if (iDateFrom && !(item.date && item.date >= iDateFrom)) return false;
       if (iDateTo && !(item.date && item.date <= iDateTo)) return false;
       if (iDepots.length > 0 && !iDepots.includes(String(item.depot || '').trim())) return false;
       if (iEtats.length > 0 && !iEtats.includes(item.etatGlobal)) return false;
+      if (iStatutsFrigo.length > 0 && !iStatutsFrigo.includes(item.statutFrigo || '')) return false;
       if (iHabillages.length > 0 && !iHabillages.includes(String(item.habillage || '').trim())) return false;
       if (iStatuts.length > 0 && !iStatuts.includes(String(item.statut || '').trim() || 'Non défini')) return false;
       if (iUsers.length > 0 && !iUsers.includes(String(item.utilisateur || '').trim())) return false;
 
       if (
         q &&
-        ![item.serial, item.id, item.depot, item.utilisateur, item.habillage, item.statut, item.etatGlobal]
+        ![item.serial, item.id, item.depot, item.utilisateur, item.habillage, item.statutFrigo, item.statut, item.etatGlobal]
           .join(' ')
           .toLowerCase()
           .includes(q)
@@ -1209,6 +1212,7 @@ export default function App() {
     iDateTo,
     iDepots,
     iEtats,
+    iStatutsFrigo,
     iHabillages,
     iStatuts,
     iUsers
@@ -1267,6 +1271,7 @@ export default function App() {
     setIDepots([]);
     setIHabillages([]);
     setIEtats([]);
+    setIStatutsFrigo([]);
     setIStatuts([]);
     setIUsers([]);
   };
@@ -1356,7 +1361,7 @@ export default function App() {
       if (iSearch) count++;
       if (iDateFrom) count++;
       if (iDateTo) count++;
-      count += iDepots.length + iEtats.length + iHabillages.length + iStatuts.length + iUsers.length;
+      count += iDepots.length + iEtats.length + iStatutsFrigo.length + iHabillages.length + iStatuts.length + iUsers.length;
     }
     return count;
   }, [
@@ -1364,7 +1369,7 @@ export default function App() {
     filterFrom, filterTo, filterCaMin, filterCaMax, filterSearch,
     zSerial, zStatuts, zAnnees, zContrats, zReps, zSups, zChefs, zRisques, zActions,
     vDateFrom, vDateTo, vSearch, vChefs, vCdrs, vReps, vStatutsClient, vClasses, vConformites, vVisiteurs,
-    iSearch, iDateFrom, iDateTo, iDepots, iEtats, iHabillages, iStatuts, iUsers
+    iSearch, iDateFrom, iDateTo, iDepots, iEtats, iStatutsFrigo, iHabillages, iStatuts, iUsers
   ]);
 
   const handleConsultTask = (task: TaskItem) => {
@@ -1641,6 +1646,8 @@ export default function App() {
     uniqueInvHabillages,
     iEtats,
     setIEtats,
+    iStatutsFrigo,
+    setIStatutsFrigo,
     iStatuts,
     setIStatuts,
     uniqueInvStatuts,
@@ -1854,6 +1861,7 @@ export default function App() {
                     onRefresh={() => syncInventaireFromServer(true)}
                     canExport={canExport}
                     onQuickFilterEtat={setIEtats}
+                    onQuickFilterStatutFrigo={setIStatutsFrigo}
                   />
                 </ErrorBoundary>
               )}

@@ -30,9 +30,9 @@ import {
   Calendar,
   User
 } from 'lucide-react';
-import type { FrigoInventaireItem } from '../types/task';
+import type { FrigoInventaireItem, StatutFrigoInventaire } from '../types/task';
 import { exportInventaireExcel } from '../services/exportService';
-import { fmt, pct, frDate } from '../utils/helpers';
+import { fmt, pct, frDate, computeInventaireStatutFrigo } from '../utils/helpers';
 
 ChartJS.register(
   BarController,
@@ -53,6 +53,7 @@ interface InventaireTabProps {
   onRefresh: () => void;
   canExport?: boolean;
   onQuickFilterEtat?: (val: string[]) => void;
+  onQuickFilterStatutFrigo?: (val: string[]) => void;
 }
 
 const CHART_FONT_FAMILY = "'Inter', system-ui, sans-serif";
@@ -93,6 +94,23 @@ function etatBadgeClass(etat: FrigoInventaireItem['etatGlobal']): string {
   }
 }
 
+function statutFrigoBadgeClass(statut?: StatutFrigoInventaire): string {
+  switch (statut) {
+    case 'Neuf':
+      return 'bg-blue-50 text-blue-700 border-blue-200';
+    case 'Disponible':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'À réparer':
+      return 'bg-amber-50 text-amber-700 border-amber-200';
+    case 'Irréparable':
+      return 'bg-rose-50 text-rose-700 border-rose-200';
+    case 'Ferraille':
+      return 'bg-slate-900 text-white border-slate-900';
+    default:
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+  }
+}
+
 function diagPillClass(val: string): string {
   const low = (val || '').toLowerCase();
   if (!low) return 'bg-slate-50 text-slate-400 border-slate-200';
@@ -113,8 +131,10 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
   error = null,
   onRefresh,
   canExport = true,
-  onQuickFilterEtat
+  onQuickFilterEtat,
+  onQuickFilterStatutFrigo
 }) => {
+  const normalizedItems = useMemo(() => items.map(computeInventaireStatutFrigo), [items]);
   const [selectedItem, setSelectedItem] = useState<FrigoInventaireItem | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
@@ -131,7 +151,7 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [items]);
+  }, [normalizedItems]);
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -156,33 +176,46 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
     let planifier = 0;
     let urgent = 0;
     let nonRep = 0;
+    const statutCounts: Record<StatutFrigoInventaire, number> = {
+      'Neuf': 0,
+      'Disponible': 0,
+      'À réparer': 0,
+      'Irréparable': 0,
+      'Ferraille': 0
+    };
     const uniqueSerials = new Set<string>();
     const depots = new Set<string>();
-    const byDepot: Record<string, { bon: number; planifier: number; urgent: number; nonRep: number }> = {};
+    const byDepot: Record<string, { neuf: number; disponible: number; aReparer: number; irreparable: number; ferraille: number }> = {};
     const defautCounts: Record<string, { label: string; urgent: number; planifier: number; nonRep: number; total: number }> = {};
 
     for (const f of [...EXT_LABELS, ...INT_LABELS]) {
       defautCounts[f.key] = { label: f.label, urgent: 0, planifier: 0, nonRep: 0, total: 0 };
     }
 
-    for (const it of items) {
+    for (const it of normalizedItems) {
       if (it.serial) uniqueSerials.add(it.serial);
       const dep = it.depot || '—';
       depots.add(dep);
-      if (!byDepot[dep]) byDepot[dep] = { bon: 0, planifier: 0, urgent: 0, nonRep: 0 };
+      if (!byDepot[dep]) {
+        byDepot[dep] = { neuf: 0, disponible: 0, aReparer: 0, irreparable: 0, ferraille: 0 };
+      }
+
+      const sf: StatutFrigoInventaire = it.statutFrigo || 'À réparer';
+      statutCounts[sf] = (statutCounts[sf] || 0) + 1;
+      if (sf === 'Neuf') byDepot[dep].neuf++;
+      else if (sf === 'Disponible') byDepot[dep].disponible++;
+      else if (sf === 'À réparer') byDepot[dep].aReparer++;
+      else if (sf === 'Irréparable') byDepot[dep].irreparable++;
+      else byDepot[dep].ferraille++;
 
       if (it.etatGlobal === 'Bon état') {
         bon++;
-        byDepot[dep].bon++;
       } else if (it.etatGlobal === 'À planifier') {
         planifier++;
-        byDepot[dep].planifier++;
       } else if (it.etatGlobal === 'Urgent') {
         urgent++;
-        byDepot[dep].urgent++;
       } else {
         nonRep++;
-        byDepot[dep].nonRep++;
       }
 
       const tallyField = (key: string, val: string) => {
@@ -206,24 +239,25 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
       .slice(0, 10);
 
     const depotKeys = Object.keys(byDepot).sort((a, b) => {
-      const ta = byDepot[a].bon + byDepot[a].planifier + byDepot[a].urgent + byDepot[a].nonRep;
-      const tb = byDepot[b].bon + byDepot[b].planifier + byDepot[b].urgent + byDepot[b].nonRep;
+      const ta = byDepot[a].neuf + byDepot[a].disponible + byDepot[a].aReparer + byDepot[a].irreparable + byDepot[a].ferraille;
+      const tb = byDepot[b].neuf + byDepot[b].disponible + byDepot[b].aReparer + byDepot[b].irreparable + byDepot[b].ferraille;
       return tb - ta;
     });
 
     return {
-      total: items.length,
+      total: normalizedItems.length,
       uniqueSerialCount: uniqueSerials.size,
       bon,
       planifier,
       urgent,
       nonRep,
+      statutCounts,
       depotCount: depots.size,
       byDepot,
       depotKeys,
       topDefauts
     };
-  }, [items]);
+  }, [normalizedItems]);
 
   // Charts effect
   useEffect(() => {
@@ -231,17 +265,19 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
       const ctx = chartDepotRef.current.getContext('2d');
       if (ctx) {
         const labels = metrics.depotKeys;
-        const dataBon = labels.map((d) => metrics.byDepot[d].bon);
-        const dataPlan = labels.map((d) => metrics.byDepot[d].planifier);
-        const dataUrg = labels.map((d) => metrics.byDepot[d].urgent);
-        const dataNonRep = labels.map((d) => metrics.byDepot[d].nonRep);
+        const dNeuf = labels.map((d) => metrics.byDepot[d].neuf);
+        const dDisp = labels.map((d) => metrics.byDepot[d].disponible);
+        const dRep = labels.map((d) => metrics.byDepot[d].aReparer);
+        const dIrr = labels.map((d) => metrics.byDepot[d].irreparable);
+        const dFer = labels.map((d) => metrics.byDepot[d].ferraille);
 
         if (chartDepotInst.current) {
           chartDepotInst.current.data.labels = labels;
-          chartDepotInst.current.data.datasets[0].data = dataBon;
-          chartDepotInst.current.data.datasets[1].data = dataPlan;
-          chartDepotInst.current.data.datasets[2].data = dataUrg;
-          chartDepotInst.current.data.datasets[3].data = dataNonRep;
+          chartDepotInst.current.data.datasets[0].data = dNeuf;
+          chartDepotInst.current.data.datasets[1].data = dDisp;
+          chartDepotInst.current.data.datasets[2].data = dRep;
+          chartDepotInst.current.data.datasets[3].data = dIrr;
+          chartDepotInst.current.data.datasets[4].data = dFer;
           chartDepotInst.current.update('none');
         } else {
           chartDepotInst.current = new ChartJS(ctx, {
@@ -249,10 +285,11 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
             data: {
               labels,
               datasets: [
-                { label: 'Bon état', data: dataBon, backgroundColor: '#10B981', borderRadius: 4 },
-                { label: 'À planifier', data: dataPlan, backgroundColor: '#F59E0B', borderRadius: 4 },
-                { label: 'Urgent', data: dataUrg, backgroundColor: '#EF4444', borderRadius: 4 },
-                { label: 'Non réparable', data: dataNonRep, backgroundColor: '#1E293B', borderRadius: 4 }
+                { label: 'Neuf', data: dNeuf, backgroundColor: '#2563EB', borderRadius: 4 },
+                { label: 'Disponible', data: dDisp, backgroundColor: '#10B981', borderRadius: 4 },
+                { label: 'À réparer', data: dRep, backgroundColor: '#F59E0B', borderRadius: 4 },
+                { label: 'Irréparable', data: dIrr, backgroundColor: '#EF4444', borderRadius: 4 },
+                { label: 'Ferraille', data: dFer, backgroundColor: '#0F172A', borderRadius: 4 }
               ]
             },
             options: {
@@ -314,12 +351,12 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
     }
   }, [metrics]);
 
-  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(normalizedItems.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedItems = useMemo(() => {
     const start = (safePage - 1) * pageSize;
-    return items.slice(start, start + pageSize);
-  }, [items, safePage, pageSize]);
+    return normalizedItems.slice(start, start + pageSize);
+  }, [normalizedItems, safePage, pageSize]);
 
   return (
     <div className="space-y-4">
@@ -364,7 +401,7 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                 setIsExporting(true);
                 setExportNotice(null);
                 try {
-                  const res = await exportInventaireExcel(items);
+                  const res = await exportInventaireExcel(normalizedItems);
                   if (!res.ok && res.message) setExportNotice(res.message);
                 } finally {
                   setIsExporting(false);
@@ -492,18 +529,64 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
         })}
       </div>
 
+      {/* Synthèse Statut Frigo (règle AppSheet) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xs">
+        <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+          <div className="flex items-center gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Statut Frigo calculé (15 points de contrôle)
+            </h3>
+          </div>
+          {onQuickFilterStatutFrigo && (
+            <button
+              type="button"
+              onClick={() => onQuickFilterStatutFrigo([])}
+              className="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+            >
+              Tout afficher
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          {([
+            { key: 'Neuf', label: 'Neuf', desc: '15/15 Neuf', count: metrics.statutCounts['Neuf'], cls: 'border-blue-200 bg-blue-50/60 text-blue-800' },
+            { key: 'Disponible', label: 'Disponible', desc: '15/15 Bon/Neuf', count: metrics.statutCounts['Disponible'], cls: 'border-emerald-200 bg-emerald-50/60 text-emerald-800' },
+            { key: 'À réparer', label: 'À réparer', desc: 'Critique OK', count: metrics.statutCounts['À réparer'], cls: 'border-amber-200 bg-amber-50/60 text-amber-800' },
+            { key: 'Irréparable', label: 'Irréparable', desc: 'Critique KO & >0 Bon', count: metrics.statutCounts['Irréparable'], cls: 'border-rose-200 bg-rose-50/60 text-rose-800' },
+            { key: 'Ferraille', label: 'Ferraille', desc: '0 Bon ou 15 NR', count: metrics.statutCounts['Ferraille'], cls: 'border-slate-300 bg-slate-100 text-slate-800' }
+          ] as Array<{ key: StatutFrigoInventaire; label: string; desc: string; count: number; cls: string }>).map((st) => (
+            <button
+              key={st.key}
+              type="button"
+              onClick={onQuickFilterStatutFrigo ? () => onQuickFilterStatutFrigo([st.key]) : undefined}
+              disabled={!onQuickFilterStatutFrigo}
+              className={`text-left rounded-xl border p-2.5 transition ${st.cls} ${
+                onQuickFilterStatutFrigo ? 'hover:shadow-xs cursor-pointer' : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-xs font-bold">{st.label}</span>
+                <span className="text-[11px] font-semibold tabular-nums">{pct(st.count, metrics.total)}%</span>
+              </div>
+              <div className="text-lg font-extrabold tabular-nums mt-0.5">{fmt(st.count)}</div>
+              <div className="text-[10px] opacity-80 truncate">{st.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
-          <h3 className="text-sm font-bold text-slate-900">État technique par Dépôt</h3>
-          <p className="text-[11px] text-slate-500 mb-3">Répartition des frigos contrôlés par entrepôt</p>
+          <h3 className="text-sm font-bold text-slate-900">Statut Frigo par Dépôt</h3>
+          <p className="text-[11px] text-slate-500 mb-3">Répartition Neuf, Disponible, À réparer, Irréparable &amp; Ferraille</p>
           <div className="h-64 relative">
             <canvas ref={chartDepotRef} />
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
-          <h3 className="text-sm font-bold text-slate-900">Top anomalies détectées (15 contrôles)</h3>
+          <h3 className="text-sm font-bold text-slate-900">Top anomalies détectées (15 points de contrôle)</h3>
           <p className="text-[11px] text-slate-500 mb-3">Composants nécessitant intervention ou remplacement</p>
           <div className="h-64 relative">
             <canvas ref={chartDefautsRef} />
@@ -568,16 +651,15 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                   <th className="py-2.5 px-3">Dépôt</th>
                   <th className="py-2.5 px-3">N° Série</th>
                   <th className="py-2.5 px-3">Habillage</th>
+                  <th className="py-2.5 px-3">Statut Frigo</th>
+                  <th className="py-2.5 px-3">Nb Bon</th>
                   <th className="py-2.5 px-3">État Global</th>
-                  <th className="py-2.5 px-3">Statut</th>
-                  <th className="py-2.5 px-3">Anomalies</th>
                   <th className="py-2.5 px-3">Contrôleur</th>
                   <th className="py-2.5 px-3 text-right">Fiche</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {paginatedItems.map((it) => {
-                  const nbDefauts = it.nbPlanifier + it.nbUrgent + it.nbNonReparable;
                   return (
                     <tr key={`${it.id}-${it.serial}`} className="hover:bg-slate-50/80 transition">
                       <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-700 tabular-nums">
@@ -591,19 +673,17 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                       <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{it.serial || '—'}</td>
                       <td className="py-2.5 px-3 text-slate-700">{it.habillage || '—'}</td>
                       <td className="py-2.5 px-3">
-                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${etatBadgeClass(it.etatGlobal)}`}>
-                          {it.etatGlobal}
+                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${statutFrigoBadgeClass(it.statutFrigo)}`}>
+                          {it.statutFrigo || '—'}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-600">{it.statut || '—'}</td>
-                      <td className="py-2.5 px-3 tabular-nums">
-                        {nbDefauts === 0 ? (
-                          <span className="text-emerald-700 font-semibold">0 défaut</span>
-                        ) : (
-                          <span className="text-amber-700 font-semibold">
-                            {nbDefauts} point{nbDefauts > 1 ? 's' : ''}
-                          </span>
-                        )}
+                      <td className="py-2.5 px-3 tabular-nums font-semibold text-slate-700">
+                        {it.nbBonEtat}/15
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${etatBadgeClass(it.etatGlobal)}`}>
+                          {it.etatGlobal}
+                        </span>
                       </td>
                       <td className="py-2.5 px-3 text-slate-600 truncate max-w-[180px]">{it.utilisateur || '—'}</td>
                       <td className="py-2.5 px-3 text-right">
@@ -642,12 +722,11 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                         </span>
                       </div>
                       <div className="text-xs font-semibold text-slate-700 mt-1">
-                        {it.habillage || 'Habillage non précisé'}
-                        {it.statut ? ` · ${it.statut}` : ''}
+                        {it.habillage || 'Habillage non précisé'} · Nb Bon : {it.nbBonEtat}/15
                       </div>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${etatBadgeClass(it.etatGlobal)}`}>
-                      {it.etatGlobal}
+                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${statutFrigoBadgeClass(it.statutFrigo)}`}>
+                      {it.statutFrigo || it.etatGlobal}
                     </span>
                   </div>
 
@@ -740,6 +819,9 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                   <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-800 text-slate-200">
                     Dépôt : {selectedItem.depot || '—'}
                   </span>
+                  <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statutFrigoBadgeClass(selectedItem.statutFrigo)}`}>
+                    {selectedItem.statutFrigo || '—'}
+                  </span>
                   <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${etatBadgeClass(selectedItem.etatGlobal)}`}>
                     {selectedItem.etatGlobal}
                   </span>
@@ -772,6 +854,36 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-5 bg-slate-50/40 text-xs">
+              {/* Synthèse Statut Frigo (AppSheet) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3.5 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-400">Statut Frigo</div>
+                  <div className="mt-1">
+                    <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statutFrigoBadgeClass(selectedItem.statutFrigo)}`}>
+                      {selectedItem.statutFrigo || '—'}
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-400">Nb_Bon</div>
+                  <div className="text-sm font-extrabold text-emerald-700 tabular-nums mt-0.5">{selectedItem.nbBonEtat} / 15</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-400">Nb_Neuf</div>
+                  <div className="text-sm font-extrabold text-blue-700 tabular-nums mt-0.5">{selectedItem.nbNeuf ?? 0} / 15</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-400">Nb_NR</div>
+                  <div className="text-sm font-extrabold text-rose-700 tabular-nums mt-0.5">{selectedItem.nbNonReparable} / 15</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-slate-400">Critique_OK</div>
+                  <div className={`text-sm font-extrabold mt-0.5 ${selectedItem.critiqueOk ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {selectedItem.critiqueOk ? 'Oui' : 'Non'}
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <h4 className="font-bold text-slate-900 uppercase text-[11px] tracking-wider mb-2.5">
                   Diagnostic Externe (8 points)

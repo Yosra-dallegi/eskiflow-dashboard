@@ -1,5 +1,5 @@
 import type { TaskItem, FrigoItem, VisiteClientRow, FrigoInventaireItem } from '../types/task';
-import { frDate, pct } from '../utils/helpers';
+import { frDate, pct, computeInventaireStatutFrigo } from '../utils/helpers';
 
 export interface ExportResult {
   ok: boolean;
@@ -247,47 +247,62 @@ export async function exportInventaireExcel(items: FrigoInventaireItem[]): Promi
   }
   const XLSX = await import('xlsx');
 
-  const detailRows = items.map((it) => ({
+  const normalizedItems = items.map(computeInventaireStatutFrigo);
+
+  const detailRows = normalizedItems.map((it) => ({
     'ID Inventaire': it.id,
     'Date': fr(it.date),
     'Heure': it.heure || '',
     'Dépôt': it.depot || '—',
     'N° Série': it.serial || '—',
     'Habillage': it.habillage || '—',
-    'État Global': it.etatGlobal,
-    'Statut Déclaré': it.statut || '—',
-    'Contrôleur': it.utilisateur || '—',
-    'Nb Bon état': it.nbBonEtat,
+    'Statut Frigo (Calculé)': it.statutFrigo || '—',
+    'Critique_OK': it.critiqueOk ? 'Oui' : 'Non',
+    'Nb_Bon (/15)': it.nbBonEtat,
+    'Nb_Neuf (/15)': it.nbNeuf ?? 0,
+    'Nb_NR (/15)': it.nbNonReparable,
     'Nb À planifier': it.nbPlanifier,
     'Nb Urgent': it.nbUrgent,
-    'Nb Non réparable': it.nbNonReparable,
-    'Vitre': it.diagExterne.vitre || '—',
-    'Clés': it.diagExterne.cles || '—',
-    'Roues': it.diagExterne.roues || '—',
-    'Carrosserie': it.diagExterne.carrosserie || '—',
-    'Poignées': it.diagExterne.poignees || '—',
-    'Cache Moteur': it.diagExterne.cacheMoteur || '—',
-    'Afficheur': it.diagExterne.afficheur || '—',
-    'LED': it.diagExterne.led || '—',
-    'Compresseur': it.diagInterne.compresseur || '—',
-    'Bouchage': it.diagInterne.bouchage || '—',
-    'Transformateur': it.diagInterne.transformateur || '—',
-    'Câble': it.diagInterne.cable || '—',
-    'Fuite': it.diagInterne.fuite || '—',
-    'Thermostat': it.diagInterne.thermostat || '—',
-    'Panne Électrique': it.diagInterne.panneElec || '—',
+    'État Global': it.etatGlobal,
+    'Statut Déclaré (Feuille)': it.statut || '—',
+    'Contrôleur': it.utilisateur || '—',
+    'Vitre': it.diagExterne?.vitre || '—',
+    'Clés': it.diagExterne?.cles || '—',
+    'Roues': it.diagExterne?.roues || '—',
+    'Carrosserie': it.diagExterne?.carrosserie || '—',
+    'Poignées': it.diagExterne?.poignees || '—',
+    'Cache Moteur': it.diagExterne?.cacheMoteur || '—',
+    'Afficheur': it.diagExterne?.afficheur || '—',
+    'LED': it.diagExterne?.led || '—',
+    'Compresseur': it.diagInterne?.compresseur || '—',
+    'Bouchage': it.diagInterne?.bouchage || '—',
+    'Transformateur': it.diagInterne?.transformateur || '—',
+    'Câble': it.diagInterne?.cable || '—',
+    'Fuite': it.diagInterne?.fuite || '—',
+    'Thermostat': it.diagInterne?.thermostat || '—',
+    'Panne Électrique': it.diagInterne?.panneElec || '—',
     'Image': it.image || ''
   }));
 
-  const byDepot: Record<string, { total: number; bon: number; planifier: number; urgent: number; nonRep: number }> = {};
-  for (const it of items) {
+  const byDepot: Record<string, {
+    total: number;
+    neuf: number;
+    disponible: number;
+    aReparer: number;
+    irreparable: number;
+    ferraille: number;
+  }> = {};
+  for (const it of normalizedItems) {
     const k = it.depot || '—';
-    if (!byDepot[k]) byDepot[k] = { total: 0, bon: 0, planifier: 0, urgent: 0, nonRep: 0 };
+    if (!byDepot[k]) {
+      byDepot[k] = { total: 0, neuf: 0, disponible: 0, aReparer: 0, irreparable: 0, ferraille: 0 };
+    }
     byDepot[k].total++;
-    if (it.etatGlobal === 'Bon état') byDepot[k].bon++;
-    else if (it.etatGlobal === 'À planifier') byDepot[k].planifier++;
-    else if (it.etatGlobal === 'Urgent') byDepot[k].urgent++;
-    else byDepot[k].nonRep++;
+    if (it.statutFrigo === 'Neuf') byDepot[k].neuf++;
+    else if (it.statutFrigo === 'Disponible') byDepot[k].disponible++;
+    else if (it.statutFrigo === 'À réparer') byDepot[k].aReparer++;
+    else if (it.statutFrigo === 'Irréparable') byDepot[k].irreparable++;
+    else byDepot[k].ferraille++;
   }
 
   const summaryRows = Object.keys(byDepot)
@@ -295,11 +310,12 @@ export async function exportInventaireExcel(items: FrigoInventaireItem[]): Promi
     .map((k) => ({
       'Dépôt': k,
       'Total Contrôlés': byDepot[k].total,
-      'Bon État': byDepot[k].bon,
-      'À Planifier': byDepot[k].planifier,
-      'Urgent': byDepot[k].urgent,
-      'Non Réparable': byDepot[k].nonRep,
-      'Taux Bon État (%)': pct(byDepot[k].bon, byDepot[k].total)
+      'Neuf': byDepot[k].neuf,
+      'Disponible': byDepot[k].disponible,
+      'À réparer': byDepot[k].aReparer,
+      'Irréparable': byDepot[k].irreparable,
+      'Ferraille': byDepot[k].ferraille,
+      'Taux Opérationnel (%)': pct(byDepot[k].neuf + byDepot[k].disponible, byDepot[k].total)
     }));
 
   const wb = XLSX.utils.book_new();

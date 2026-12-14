@@ -124,6 +124,8 @@ interface SidebarProps {
   uniqueInvHabillages?: string[];
   iEtats?: string[];
   setIEtats?: (v: string[]) => void;
+  iStatutsFrigo?: string[];
+  setIStatutsFrigo?: (v: string[]) => void;
   iStatuts?: string[];
   setIStatuts?: (v: string[]) => void;
   uniqueInvStatuts?: string[];
@@ -237,6 +239,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   uniqueInvHabillages = [],
   iEtats = [],
   setIEtats,
+  iStatutsFrigo = [],
+  setIStatutsFrigo,
   iStatuts = [],
   setIStatuts,
   uniqueInvStatuts = [],
@@ -682,6 +686,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             selectedValues={iEtats}
             onChange={setIEtats}
           />
+
+          {setIStatutsFrigo && (
+            <MultiSelectFilter
+              label="Statut Frigo (calculé)"
+              placeholder="Tous les statuts frigo"
+              options={['Neuf', 'Disponible', 'À réparer', 'Irréparable', 'Ferraille']}
+              selectedValues={iStatutsFrigo}
+              onChange={setIStatutsFrigo}
+            />
+          )}
 
           <MultiSelectFilter
             label="Habillage"

@@ -235,6 +235,8 @@ export interface FrigoInventaireDiagInterne {
   panneElec: string;
 }
 
+export type StatutFrigoInventaire = 'Neuf' | 'Disponible' | 'À réparer' | 'Irréparable' | 'Ferraille';
+
 export interface FrigoInventaireItem {
   id: string;
   date: string;
@@ -245,12 +247,15 @@ export interface FrigoInventaireItem {
   habillage: string;
   image: string;
   statut: string;
+  statutFrigo?: StatutFrigoInventaire;
+  critiqueOk?: boolean;
   diagExterne: FrigoInventaireDiagExterne;
   diagInterne: FrigoInventaireDiagInterne;
   nbPlanifier: number;
   nbUrgent: number;
   nbNonReparable: number;
   nbBonEtat: number;
+  nbNeuf?: number;
   etatGlobal: 'Bon état' | 'À planifier' | 'Urgent' | 'Non réparable';
 }
 
