@@ -196,8 +196,8 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
         else if (low.includes('planifier')) entry.planifier++;
       };
 
-      EXT_LABELS.forEach((f) => tallyField(f.key, it.diagExterne[f.key]));
-      INT_LABELS.forEach((f) => tallyField(f.key, it.diagInterne[f.key]));
+      EXT_LABELS.forEach((f) => tallyField(f.key, it.diagExterne?.[f.key] || ''));
+      INT_LABELS.forEach((f) => tallyField(f.key, it.diagInterne?.[f.key] || ''));
     }
 
     const topDefauts = Object.values(defautCounts)
@@ -778,11 +778,12 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {EXT_LABELS.map((f) => {
-                    const val = selectedItem.diagExterne[f.key] || 'Non renseigné';
+                    const rawVal = selectedItem.diagExterne?.[f.key] || '';
+                    const val = rawVal || 'Non renseigné';
                     return (
                       <div key={f.key} className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-700">{f.label}</span>
-                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${diagPillClass(selectedItem.diagExterne[f.key])}`}>
+                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${diagPillClass(rawVal)}`}>
                           {val}
                         </span>
                       </div>
@@ -797,11 +798,12 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {INT_LABELS.map((f) => {
-                    const val = selectedItem.diagInterne[f.key] || 'Non renseigné';
+                    const rawVal = selectedItem.diagInterne?.[f.key] || '';
+                    const val = rawVal || 'Non renseigné';
                     return (
                       <div key={f.key} className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-700">{f.label}</span>
-                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${diagPillClass(selectedItem.diagInterne[f.key])}`}>
+                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${diagPillClass(rawVal)}`}>
                           {val}
                         </span>
                       </div>

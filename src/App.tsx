@@ -205,8 +205,10 @@ export default function App() {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       if (visitesBgTimerRef.current) clearTimeout(visitesBgTimerRef.current);
+      if (inventaireBgTimerRef.current) clearTimeout(inventaireBgTimerRef.current);
       if (refreshAbortRef.current) refreshAbortRef.current.abort();
       if (visitesAbortRef.current) visitesAbortRef.current.abort();
+      if (inventaireAbortRef.current) inventaireAbortRef.current.abort();
     };
   }, []);
 
@@ -363,7 +365,7 @@ export default function App() {
     if (!authUser || !accessMode) return false;
     const em = accessMode.trim().toLowerCase();
     if (isAdmin && em === authUser.email.toLowerCase()) return true;
-    if (isInventaireAuthorized(em)) return true;
+    if (isInventaireAuthorized(em, cdzPermissions)) return true;
     if (!isAdmin && em === authUser.email.toLowerCase()) {
       return Boolean(authUser.canAccessInventaire) || authUser.allowedModules.includes('pInventaire');
     }
@@ -1677,13 +1679,13 @@ export default function App() {
             }
             const perm = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
             if (perm && Array.isArray(perm.allowedModules)) {
-              if (isInventaireAuthorized(em) && !perm.allowedModules.includes('pInventaire')) {
+              if (isInventaireAuthorized(em, cdzPermissions) && !perm.allowedModules.includes('pInventaire')) {
                 return [...perm.allowedModules, 'pInventaire'];
               }
               return perm.allowedModules;
             }
             if (isGlobalUser) return undefined;
-            return isInventaireAuthorized(em)
+            return isInventaireAuthorized(em, cdzPermissions)
               ? ['pOverview', 'pFrigos', 'pInventaire']
               : ['pOverview', 'pFrigos'];
           })()}
@@ -1850,7 +1852,7 @@ export default function App() {
                     isLoading={isSyncingInventaire}
                     error={inventaireError}
                     onRefresh={() => syncInventaireFromServer(true)}
-                    canExport={canExportInventaire}
+                    canExport={canExport}
                     onQuickFilterEtat={setIEtats}
                   />
                 </ErrorBoundary>
