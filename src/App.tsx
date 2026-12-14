@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense, useDeferredValue } from 'react';
 import { SlidersHorizontal, ChevronDown, Loader2, Snowflake } from 'lucide-react';
-import { AuthUser, TaskItem, FrigoData, VisiteData } from './types/task';
+import { AuthUser, TaskItem, FrigoData, VisiteData, InventaireData } from './types/task';
 import {
   CDZ_LIST,
   EMAIL_TO_NAME,
@@ -8,7 +8,9 @@ import {
   DEFAULT_CDZ_PERMISSIONS,
   DEFAULT_MANAGERS,
   ManagerUser,
+  ModuleKey,
   isVisitesConfidentialAuthorized,
+  isInventaireAuthorized,
   isModuleAllowed,
   isUserAuthorized,
   isRecordAuthorizedForCdz,
@@ -26,7 +28,7 @@ import { AccessDeniedScreen } from './components/AccessDeniedScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { exportTasksExcel, exportFrigosExcel } from './services/exportService';
+import { exportTasksExcel, exportFrigosExcel, exportInventaireExcel } from './services/exportService';
 import { storageService } from './services/storageService';
 import { useAppUpdate } from './hooks/useAppUpdate';
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner';
@@ -34,6 +36,7 @@ import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 const OverviewTab = lazy(() => import('./components/OverviewTab').then((m) => ({ default: m.OverviewTab })));
 const FrigosTab = lazy(() => import('./components/FrigosTab').then((m) => ({ default: m.FrigosTab })));
 const VisitesTab = lazy(() => import('./components/VisitesTab').then((m) => ({ default: m.VisitesTab })));
+const InventaireTab = lazy(() => import('./components/InventaireTab').then((m) => ({ default: m.InventaireTab })));
 const AccessControlModal = lazy(() => import('./components/AccessControlModal').then((m) => ({ default: m.AccessControlModal })));
 const TaskModal = lazy(() => import('./components/TaskModal').then((m) => ({ default: m.TaskModal })));
 const AppSheetLinksModal = lazy(() => import('./components/AppSheetLinksModal').then((m) => ({ default: m.AppSheetLinksModal })));
@@ -114,13 +117,15 @@ export default function App() {
   const { hasUpdate, applyUpdate, dismissUpdate } = useAppUpdate();
 
   // Vue initiale lue UNE SEULE FOIS au montage (?view=tasks | ?view=frigos | ?view=visites)
-  const initialRequestedViewRef = useRef<'pOverview' | 'pFrigos' | 'pVisites' | null>(null);
-  const [activeTab, setActiveTab] = useState<'pOverview' | 'pFrigos' | 'pVisites'>(() => {
+  const initialRequestedViewRef = useRef<ModuleKey | null>(null);
+  const [activeTab, setActiveTab] = useState<ModuleKey>(() => {
     if (typeof window !== 'undefined') {
       try {
         const params = new URLSearchParams(window.location.search);
         const view = (params.get('view') || params.get('tab') || '').toLowerCase();
-        if (view.includes('visite')) {
+        if (view.includes('inventaire')) {
+          initialRequestedViewRef.current = 'pInventaire';
+        } else if (view.includes('visite')) {
           initialRequestedViewRef.current = 'pVisites';
         } else if (view.includes('frigo') || view === 'freezers') {
           initialRequestedViewRef.current = 'pFrigos';
@@ -147,12 +152,15 @@ export default function App() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [frigoData, setFrigoData] = useState<FrigoData>({ frigos: [], maj: '' });
   const [visiteData, setVisiteData] = useState<VisiteData>({ visites: [], clients: [], maj: '' });
+  const [inventaireData, setInventaireData] = useState<InventaireData>({ items: [], maj: '' });
   const [isSyncingOverview, setIsSyncingOverview] = useState<boolean>(false);
   const [isSyncingFrigos, setIsSyncingFrigos] = useState<boolean>(false);
   const [isSyncingVisites, setIsSyncingVisites] = useState<boolean>(false);
+  const [isSyncingInventaire, setIsSyncingInventaire] = useState<boolean>(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [frigosError, setFrigosError] = useState<string | null>(null);
   const [visitesError, setVisitesError] = useState<string | null>(null);
+  const [inventaireError, setInventaireError] = useState<string | null>(null);
 
   // Liste des managers et permissions par CDZ/collaborateur
   const [managersList, setManagersList] = useState<ManagerUser[]>(() => {
@@ -178,6 +186,9 @@ export default function App() {
   const visitesAbortRef = useRef<AbortController | null>(null);
   const visitesBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visitesBgRetryCountRef = useRef<number>(0);
+  const inventaireAbortRef = useRef<AbortController | null>(null);
+  const inventaireBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inventaireBgRetryCountRef = useRef<number>(0);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -236,9 +247,20 @@ export default function App() {
   const [vVisiteurs, setVVisiteurs] = useState<string[]>([]);
   const [vSearch, setVSearch] = useState<string>('');
 
+  // Filtres Inventaire Frigos (Direction & Logistique)
+  const [iSearch, setISearch] = useState<string>('');
+  const [iDateFrom, setIDateFrom] = useState<string>('');
+  const [iDateTo, setIDateTo] = useState<string>('');
+  const [iDepots, setIDepots] = useState<string[]>([]);
+  const [iHabillages, setIHabillages] = useState<string[]>([]);
+  const [iEtats, setIEtats] = useState<string[]>([]);
+  const [iStatuts, setIStatuts] = useState<string[]>([]);
+  const [iUsers, setIUsers] = useState<string[]>([]);
+
   const deferredSearch = useDeferredValue(filterSearch);
   const deferredZSerial = useDeferredValue(zSerial);
   const deferredVSearch = useDeferredValue(vSearch);
+  const deferredISearch = useDeferredValue(iSearch);
 
   const applyAuthenticatedUser = useCallback((user: AuthUser) => {
     setAuthUser(user);
@@ -253,10 +275,26 @@ export default function App() {
       if (requested === 'pVisites') {
         if (user.canAccessVisites && isVisitesConfidentialAuthorized(emailLower)) {
           setActiveTab('pVisites');
+          return;
+        }
+      } else if (requested === 'pInventaire') {
+        if (
+          user.isAdmin ||
+          user.canAccessInventaire ||
+          user.allowedModules.includes('pInventaire') ||
+          isInventaireAuthorized(emailLower)
+        ) {
+          setActiveTab('pInventaire');
+          return;
         }
       } else if (user.isAdmin || user.allowedModules.includes(requested)) {
         setActiveTab(requested);
+        return;
       }
+    }
+
+    if (!user.isAdmin && user.allowedModules.length > 0 && !user.allowedModules.includes('pOverview')) {
+      setActiveTab(user.allowedModules[0]);
     }
   }, []);
 
@@ -316,10 +354,27 @@ export default function App() {
 
   // L'Admin authentifié conserve son panneau Admin même lorsqu'il prévisualise un autre profil
   const isAdmin = Boolean(authUser?.isAdmin);
-  const canExport = isAdmin;
 
   // Accès au module Visites Clients selon le périmètre affiché (strictement les 3 comptes confidentiels)
   const canAccessVisites = useMemo(() => isVisitesConfidentialAuthorized(accessMode), [accessMode]);
+
+  // Accès au module Inventaire Frigos (Directeurs & Service Logistique)
+  const canAccessInventaire = useMemo(() => {
+    if (!authUser || !accessMode) return false;
+    const em = accessMode.trim().toLowerCase();
+    if (isAdmin && em === authUser.email.toLowerCase()) return true;
+    if (isInventaireAuthorized(em)) return true;
+    if (!isAdmin && em === authUser.email.toLowerCase()) {
+      return Boolean(authUser.canAccessInventaire) || authUser.allowedModules.includes('pInventaire');
+    }
+    const perm = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
+    if (perm && Array.isArray(perm.allowedModules)) {
+      return perm.allowedModules.includes('pInventaire');
+    }
+    return false;
+  }, [authUser, isAdmin, accessMode, cdzPermissions]);
+
+  const canExport = isAdmin || (activeTab === 'pInventaire' && canAccessInventaire);
 
   const managerEmails = useMemo(
     () => (managersList || []).map((m) => m?.email).filter(Boolean) as string[],
@@ -391,9 +446,14 @@ export default function App() {
   const handleSessionExpired = useCallback(() => {
     if (refreshAbortRef.current) refreshAbortRef.current.abort();
     if (visitesAbortRef.current) visitesAbortRef.current.abort();
+    if (inventaireAbortRef.current) inventaireAbortRef.current.abort();
     if (visitesBgTimerRef.current) {
       clearTimeout(visitesBgTimerRef.current);
       visitesBgTimerRef.current = null;
+    }
+    if (inventaireBgTimerRef.current) {
+      clearTimeout(inventaireBgTimerRef.current);
+      inventaireBgTimerRef.current = null;
     }
     setInitialLoginEmail((prev) => prev || authUser?.email || '');
     setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
@@ -403,15 +463,26 @@ export default function App() {
     setOverviewError(null);
     setFrigosError(null);
     setVisitesError(null);
+    setInventaireError(null);
     setIsSyncingDrive(false);
     setIsSyncingOverview(false);
     setIsSyncingFrigos(false);
     setIsSyncingVisites(false);
+    setIsSyncingInventaire(false);
   }, [authUser?.email]);
 
   const handleLogout = useCallback(async () => {
     if (refreshAbortRef.current) refreshAbortRef.current.abort();
     if (visitesAbortRef.current) visitesAbortRef.current.abort();
+    if (inventaireAbortRef.current) inventaireAbortRef.current.abort();
+    if (visitesBgTimerRef.current) {
+      clearTimeout(visitesBgTimerRef.current);
+      visitesBgTimerRef.current = null;
+    }
+    if (inventaireBgTimerRef.current) {
+      clearTimeout(inventaireBgTimerRef.current);
+      inventaireBgTimerRef.current = null;
+    }
     await logoutSession();
     await storageService.clearAll();
     setAuthUser(null);
@@ -420,12 +491,15 @@ export default function App() {
     setTasks([]);
     setFrigoData({ frigos: [], maj: '' });
     setVisiteData({ visites: [], clients: [], maj: '' });
+    setInventaireData({ items: [], maj: '' });
     setOverviewError(null);
     setFrigosError(null);
     setVisitesError(null);
+    setInventaireError(null);
     setIsSyncingOverview(false);
     setIsSyncingFrigos(false);
     setIsSyncingVisites(false);
+    setIsSyncingInventaire(false);
     setLastMaj('');
     setSyncFeedback(null);
     setIsAccessModalOpen(false);
@@ -465,15 +539,21 @@ export default function App() {
   useEffect(() => {
     if (!authUser || !accessMode) return;
     if (activeTab === 'pVisites' && !canAccessVisites) {
-      setActiveTab('pOverview');
+      setActiveTab(authUser.allowedModules[0] || (canAccessInventaire ? 'pInventaire' : 'pOverview'));
+      return;
+    }
+    if (activeTab === 'pInventaire' && !canAccessInventaire) {
+      setActiveTab(authUser.allowedModules[0] || 'pOverview');
       return;
     }
     if (!isAdmin) {
-      if (!authUser.allowedModules.includes(activeTab)) {
-        setActiveTab(authUser.allowedModules[0] || 'pOverview');
+      const allowedSet = new Set<ModuleKey>(authUser.allowedModules);
+      if (canAccessInventaire) allowedSet.add('pInventaire');
+      if (!allowedSet.has(activeTab)) {
+        setActiveTab(authUser.allowedModules[0] || (canAccessInventaire ? 'pInventaire' : 'pOverview'));
       }
     }
-  }, [authUser, accessMode, isAdmin, activeTab, canAccessVisites]);
+  }, [authUser, accessMode, isAdmin, activeTab, canAccessVisites, canAccessInventaire]);
 
   // Synchronisation confidentielle des Visites Clients
   const syncVisitesFromServer = useCallback(async (showFeedback = false) => {
@@ -605,6 +685,135 @@ export default function App() {
     visiteData.clients.length,
     visiteData.visites.length,
     syncVisitesFromServer
+  ]);
+
+  // Synchronisation de l'Inventaire Frigos (Directeurs & Service Logistique)
+  const syncInventaireFromServer = useCallback(async (showFeedback = false) => {
+    if (!authUser || !canAccessInventaire) return;
+
+    if (inventaireAbortRef.current) {
+      inventaireAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    inventaireAbortRef.current = controller;
+
+    setIsSyncingInventaire(true);
+    setInventaireError(null);
+    try {
+      const forceParam = showFeedback ? '&force=1' : '';
+      const res = await fetch(`/api/sync-drive?type=inventaire${forceParam}&_t=${Date.now()}`, {
+        credentials: 'include',
+        signal: controller.signal
+      });
+      const data = await parseJsonSafe(res);
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (!res.ok || !data?.success) {
+        if (controller.signal.aborted) return;
+        const fallbackMsg = data?._parseError
+          ? `Réponse invalide du serveur (${res.status}). Appuyez sur Réessayer.`
+          : `Erreur serveur (${res.status}) lors de la synchronisation Inventaire Frigos.`;
+        throw new Error(data?.error || fallbackMsg);
+      }
+      const nextInvData: InventaireData = {
+        items: data.items || [],
+        maj: data.maj || '',
+        total: data.total,
+        source: data.source
+      };
+      setInventaireData(nextInvData);
+      setInventaireError(null);
+      await storageService.saveInventaireData(nextInvData);
+      if (inventaireBgTimerRef.current) {
+        clearTimeout(inventaireBgTimerRef.current);
+        inventaireBgTimerRef.current = null;
+      }
+      if (data.backgroundRefreshing && !showFeedback && inventaireBgRetryCountRef.current < 2) {
+        inventaireBgRetryCountRef.current += 1;
+        inventaireBgTimerRef.current = setTimeout(() => {
+          syncInventaireFromServer(false);
+        }, 6000);
+      } else if (!data.backgroundRefreshing) {
+        inventaireBgRetryCountRef.current = 0;
+      }
+      if (showFeedback) {
+        showSyncFeedback({
+          type: 'success',
+          message: `Inventaire synchronisé : ${nextInvData.items.length.toLocaleString('fr-FR')} contrôles frigos chargés.`
+        });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      const errMsg = err?.message || "Impossible de charger l'Inventaire Frigos depuis le serveur.";
+      setInventaireError(errMsg);
+      if (showFeedback) {
+        showSyncFeedback({ type: 'error', message: errMsg });
+      }
+    } finally {
+      if (inventaireAbortRef.current === controller) {
+        inventaireAbortRef.current = null;
+      }
+      setIsSyncingInventaire(false);
+    }
+  }, [authUser, canAccessInventaire, showSyncFeedback, handleSessionExpired]);
+
+  // Chargement de l'Inventaire Frigos (prioritaire sur pInventaire, différé sinon pour ne pas ralentir l'ouverture)
+  useEffect(() => {
+    if (!authUser || !canAccessInventaire) {
+      setInventaireData({ items: [], maj: '' });
+      storageService.clearInventaireData();
+      return;
+    }
+    if (authUser.mustChangePassword) return;
+    let cancelled = false;
+    let delayedTimer: ReturnType<typeof setTimeout> | null = null;
+
+    storageService.loadInventaireData().then((cached) => {
+      if (!cancelled && cached && Array.isArray(cached.items) && cached.items.length > 0) {
+        setInventaireData(cached);
+      }
+    });
+
+    if (activeTab === 'pInventaire') {
+      syncInventaireFromServer(false);
+    } else {
+      delayedTimer = setTimeout(() => {
+        if (!cancelled) syncInventaireFromServer(false);
+      }, 1600);
+    }
+
+    return () => {
+      cancelled = true;
+      if (delayedTimer) clearTimeout(delayedTimer);
+      if (inventaireAbortRef.current) {
+        inventaireAbortRef.current.abort();
+      }
+    };
+  }, [authUser, canAccessInventaire, syncInventaireFromServer]);
+
+  // Relance automatique si l'utilisateur bascule sur Inventaire alors que les données sont encore vides
+  useEffect(() => {
+    if (
+      activeTab === 'pInventaire' &&
+      authUser &&
+      !authUser.mustChangePassword &&
+      canAccessInventaire &&
+      !isSyncingInventaire &&
+      !inventaireError &&
+      inventaireData.items.length === 0
+    ) {
+      syncInventaireFromServer(false);
+    }
+  }, [
+    activeTab,
+    authUser,
+    canAccessInventaire,
+    isSyncingInventaire,
+    inventaireError,
+    inventaireData.items.length,
+    syncInventaireFromServer
   ]);
 
   // Chargement des données : IndexedDB + /api/sync-drive uniquement (aucun CSV/XLSX statique parallèle)
@@ -773,12 +982,18 @@ export default function App() {
           if (!force && typeof document !== 'undefined' && document.hidden) {
             return;
           }
+          const allowOverview = Boolean(authUser?.isAdmin || authUser?.allowedModules.includes('pOverview'));
+          const allowFrigos = Boolean(authUser?.isAdmin || authUser?.allowedModules.includes('pFrigos'));
           // Charger d'abord les tâches, puis décaler frigos pour éviter de saturer mobile/serveur au démarrage
-          syncOverview();
-          if (deferredFrigosTimer) clearTimeout(deferredFrigosTimer);
-          deferredFrigosTimer = setTimeout(() => {
-            if (!cancelled) syncFrigos();
-          }, 900);
+          if (allowOverview) {
+            syncOverview();
+          }
+          if (allowFrigos) {
+            if (deferredFrigosTimer) clearTimeout(deferredFrigosTimer);
+            deferredFrigosTimer = setTimeout(() => {
+              if (!cancelled) syncFrigos();
+            }, allowOverview ? 900 : 0);
+          }
         };
 
         runAutoSync(true);
@@ -938,6 +1153,65 @@ export default function App() {
     return Array.from(s).sort((a, b) => a.localeCompare(b, 'fr'));
   }, [visiteData.visites]);
 
+  // Unique options & filtered items for Inventaire Frigos
+  const uniqueInvDepots = useMemo(() => {
+    return Array.from(
+      new Set((inventaireData.items || []).map((i) => String(i.depot || '').trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [inventaireData.items]);
+
+  const uniqueInvHabillages = useMemo(() => {
+    return Array.from(
+      new Set((inventaireData.items || []).map((i) => String(i.habillage || '').trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [inventaireData.items]);
+
+  const uniqueInvStatuts = useMemo(() => {
+    return Array.from(
+      new Set((inventaireData.items || []).map((i) => String(i.statut || '').trim() || 'Non défini'))
+    ).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [inventaireData.items]);
+
+  const uniqueInvUsers = useMemo(() => {
+    return Array.from(
+      new Set((inventaireData.items || []).map((i) => String(i.utilisateur || '').trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [inventaireData.items]);
+
+  const filteredInventaireItems = useMemo(() => {
+    const q = deferredISearch.trim().toLowerCase();
+    return (inventaireData.items || []).filter((item) => {
+      if (iDateFrom && !(item.date && item.date >= iDateFrom)) return false;
+      if (iDateTo && !(item.date && item.date <= iDateTo)) return false;
+      if (iDepots.length > 0 && !iDepots.includes(String(item.depot || '').trim())) return false;
+      if (iEtats.length > 0 && !iEtats.includes(item.etatGlobal)) return false;
+      if (iHabillages.length > 0 && !iHabillages.includes(String(item.habillage || '').trim())) return false;
+      if (iStatuts.length > 0 && !iStatuts.includes(String(item.statut || '').trim() || 'Non défini')) return false;
+      if (iUsers.length > 0 && !iUsers.includes(String(item.utilisateur || '').trim())) return false;
+
+      if (
+        q &&
+        ![item.serial, item.id, item.depot, item.utilisateur, item.habillage, item.statut, item.etatGlobal]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    inventaireData.items,
+    deferredISearch,
+    iDateFrom,
+    iDateTo,
+    iDepots,
+    iEtats,
+    iHabillages,
+    iStatuts,
+    iUsers
+  ]);
+
   // Reset Filters Handlers
   const handleResetOverview = () => {
     if (isManager) {
@@ -982,6 +1256,17 @@ export default function App() {
     setVConformites([]);
     setVVisiteurs([]);
     setVSearch('');
+  };
+
+  const handleResetInventaire = () => {
+    setISearch('');
+    setIDateFrom('');
+    setIDateTo('');
+    setIDepots([]);
+    setIHabillages([]);
+    setIEtats([]);
+    setIStatuts([]);
+    setIUsers([]);
   };
 
   // Filtered Tasks (recherche différée pour garder la saisie fluide)
@@ -1065,13 +1350,19 @@ export default function App() {
       if (vDateTo) count++;
       if (vSearch) count++;
       count += vChefs.length + vCdrs.length + vReps.length + vStatutsClient.length + vClasses.length + vConformites.length + vVisiteurs.length;
+    } else if (activeTab === 'pInventaire') {
+      if (iSearch) count++;
+      if (iDateFrom) count++;
+      if (iDateTo) count++;
+      count += iDepots.length + iEtats.length + iHabillages.length + iStatuts.length + iUsers.length;
     }
     return count;
   }, [
     activeTab, filterChefs, filterSuperviseurs, filterCdrs, filterTitres, filterEtats, filterDemandeurs, filterFid,
     filterFrom, filterTo, filterCaMin, filterCaMax, filterSearch,
     zSerial, zStatuts, zAnnees, zContrats, zReps, zSups, zChefs, zRisques, zActions,
-    vDateFrom, vDateTo, vSearch, vChefs, vCdrs, vReps, vStatutsClient, vClasses, vConformites, vVisiteurs
+    vDateFrom, vDateTo, vSearch, vChefs, vCdrs, vReps, vStatutsClient, vClasses, vConformites, vVisiteurs,
+    iSearch, iDateFrom, iDateTo, iDepots, iEtats, iHabillages, iStatuts, iUsers
   ]);
 
   const handleConsultTask = (task: TaskItem) => {
@@ -1082,6 +1373,10 @@ export default function App() {
   const handleRefresh = async () => {
     if (activeTab === 'pVisites' && canAccessVisites) {
       await syncVisitesFromServer(true);
+      return;
+    }
+    if (activeTab === 'pInventaire' && canAccessInventaire) {
+      await syncInventaireFromServer(true);
       return;
     }
 
@@ -1180,6 +1475,11 @@ export default function App() {
         if (!res.ok && res.message) {
           showSyncFeedback({ type: 'error', message: res.message });
         }
+      } else if (activeTab === 'pInventaire' && canAccessInventaire) {
+        const res = await exportInventaireExcel(filteredInventaireItems);
+        if (!res.ok && res.message) {
+          showSyncFeedback({ type: 'error', message: res.message });
+        }
       }
     } catch (err: any) {
       showSyncFeedback({ type: 'error', message: err?.message || 'Erreur lors de la génération Excel.' });
@@ -1237,6 +1537,7 @@ export default function App() {
   }
 
   const isVisitesView = activeTab === 'pVisites' && canAccessVisites;
+  const isInventaireView = activeTab === 'pInventaire' && canAccessInventaire;
 
   const sidebarProps = {
     activeTab,
@@ -1323,7 +1624,28 @@ export default function App() {
     uniqueVisVisiteurs,
     vSearch,
     setVSearch,
-    onResetVisites: handleResetVisites
+    onResetVisites: handleResetVisites,
+    iSearch,
+    setISearch,
+    iDateFrom,
+    setIDateFrom,
+    iDateTo,
+    setIDateTo,
+    iDepots,
+    setIDepots,
+    uniqueInvDepots,
+    iHabillages,
+    setIHabillages,
+    uniqueInvHabillages,
+    iEtats,
+    setIEtats,
+    iStatuts,
+    setIStatuts,
+    uniqueInvStatuts,
+    iUsers,
+    setIUsers,
+    uniqueInvUsers,
+    onResetInventaire: handleResetInventaire
   };
 
   return (
@@ -1346,15 +1668,24 @@ export default function App() {
           onAccessModeChange={handleAccessModeChange}
           managersList={managersList}
           canAccessVisites={canAccessVisites}
+          canAccessInventaire={canAccessInventaire}
           allowedModules={(() => {
             const em = (accessMode || '').trim().toLowerCase();
             if (isAdmin && em === authUser.email.toLowerCase()) return undefined;
+            if (!isAdmin && em === authUser.email.toLowerCase()) {
+              return authUser.allowedModules;
+            }
             const perm = cdzPermissions[em] || DEFAULT_CDZ_PERMISSIONS[em];
             if (perm && Array.isArray(perm.allowedModules)) {
+              if (isInventaireAuthorized(em) && !perm.allowedModules.includes('pInventaire')) {
+                return [...perm.allowedModules, 'pInventaire'];
+              }
               return perm.allowedModules;
             }
             if (isGlobalUser) return undefined;
-            return ['pOverview', 'pFrigos'];
+            return isInventaireAuthorized(em)
+              ? ['pOverview', 'pFrigos', 'pInventaire']
+              : ['pOverview', 'pFrigos'];
           })()}
           lastMaj={lastMaj}
           onRefresh={handleRefresh}
@@ -1366,7 +1697,8 @@ export default function App() {
             isSyncingDrive ||
             (activeTab === 'pOverview' && isSyncingOverview) ||
             (activeTab === 'pFrigos' && isSyncingFrigos) ||
-            (activeTab === 'pVisites' && isSyncingVisites)
+            (activeTab === 'pVisites' && isSyncingVisites) ||
+            (activeTab === 'pInventaire' && isSyncingInventaire)
           }
           hasUpdate={hasUpdate}
           onApplyUpdate={applyUpdate}
@@ -1504,6 +1836,22 @@ export default function App() {
                     vVisiteurs={vVisiteurs}
                     vSearch={deferredVSearch}
                     onQuickFilterConformite={setVConformites}
+                  />
+                </ErrorBoundary>
+              )}
+
+              {isInventaireView && (
+                <ErrorBoundary scopeLabel="Inventaire Frigos">
+                  <InventaireTab
+                    items={filteredInventaireItems}
+                    allItemsCount={inventaireData.items.length}
+                    maj={inventaireData.maj}
+                    source={inventaireData.source}
+                    isLoading={isSyncingInventaire}
+                    error={inventaireError}
+                    onRefresh={() => syncInventaireFromServer(true)}
+                    canExport={canExportInventaire}
+                    onQuickFilterEtat={setIEtats}
                   />
                 </ErrorBoundary>
               )}

@@ -1,4 +1,4 @@
-import type { TaskItem, FrigoItem, VisiteClientRow } from '../types/task';
+import type { TaskItem, FrigoItem, VisiteClientRow, FrigoInventaireItem } from '../types/task';
 import { frDate, pct } from '../utils/helpers';
 
 export interface ExportResult {
@@ -237,6 +237,85 @@ export async function exportVisitesReconciliationExcel(rows: VisiteClientRow[]):
   const d = new Date();
   const z = (n: number) => ('0' + n).slice(-2);
   const fileName = `Conformite_Visites_Clients_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  return { ok: true, message: `Export Excel téléchargé (${fileName}).` };
+}
+
+export async function exportInventaireExcel(items: FrigoInventaireItem[]): Promise<ExportResult> {
+  if (!items.length) {
+    return { ok: false, message: 'Aucun inventaire frigo à exporter avec les filtres actuels.' };
+  }
+  const XLSX = await import('xlsx');
+
+  const detailRows = items.map((it) => ({
+    'ID Inventaire': it.id,
+    'Date': fr(it.date),
+    'Heure': it.heure || '',
+    'Dépôt': it.depot || '—',
+    'N° Série': it.serial || '—',
+    'Habillage': it.habillage || '—',
+    'État Global': it.etatGlobal,
+    'Statut Déclaré': it.statut || '—',
+    'Contrôleur': it.utilisateur || '—',
+    'Nb Bon état': it.nbBonEtat,
+    'Nb À planifier': it.nbPlanifier,
+    'Nb Urgent': it.nbUrgent,
+    'Nb Non réparable': it.nbNonReparable,
+    'Vitre': it.diagExterne.vitre || '—',
+    'Clés': it.diagExterne.cles || '—',
+    'Roues': it.diagExterne.roues || '—',
+    'Carrosserie': it.diagExterne.carrosserie || '—',
+    'Poignées': it.diagExterne.poignees || '—',
+    'Cache Moteur': it.diagExterne.cacheMoteur || '—',
+    'Afficheur': it.diagExterne.afficheur || '—',
+    'LED': it.diagExterne.led || '—',
+    'Compresseur': it.diagInterne.compresseur || '—',
+    'Bouchage': it.diagInterne.bouchage || '—',
+    'Transformateur': it.diagInterne.transformateur || '—',
+    'Câble': it.diagInterne.cable || '—',
+    'Fuite': it.diagInterne.fuite || '—',
+    'Thermostat': it.diagInterne.thermostat || '—',
+    'Panne Électrique': it.diagInterne.panneElec || '—',
+    'Image': it.image || ''
+  }));
+
+  const byDepot: Record<string, { total: number; bon: number; planifier: number; urgent: number; nonRep: number }> = {};
+  for (const it of items) {
+    const k = it.depot || '—';
+    if (!byDepot[k]) byDepot[k] = { total: 0, bon: 0, planifier: 0, urgent: 0, nonRep: 0 };
+    byDepot[k].total++;
+    if (it.etatGlobal === 'Bon état') byDepot[k].bon++;
+    else if (it.etatGlobal === 'À planifier') byDepot[k].planifier++;
+    else if (it.etatGlobal === 'Urgent') byDepot[k].urgent++;
+    else byDepot[k].nonRep++;
+  }
+
+  const summaryRows = Object.keys(byDepot)
+    .sort((a, b) => byDepot[b].total - byDepot[a].total)
+    .map((k) => ({
+      'Dépôt': k,
+      'Total Contrôlés': byDepot[k].total,
+      'Bon État': byDepot[k].bon,
+      'À Planifier': byDepot[k].planifier,
+      'Urgent': byDepot[k].urgent,
+      'Non Réparable': byDepot[k].nonRep,
+      'Taux Bon État (%)': pct(byDepot[k].bon, byDepot[k].total)
+    }));
+
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.json_to_sheet(detailRows);
+  ws1['!cols'] = Object.keys(detailRows[0]).map((k) => ({ wch: Math.max(13, k.length + 2) }));
+  XLSX.utils.book_append_sheet(wb, ws1, 'Inventaire Frigos');
+
+  if (summaryRows.length > 0) {
+    const ws2 = XLSX.utils.json_to_sheet(summaryRows);
+    ws2['!cols'] = Object.keys(summaryRows[0]).map((k) => ({ wch: Math.max(14, k.length + 2) }));
+    XLSX.utils.book_append_sheet(wb, ws2, 'Synthèse par Dépôt');
+  }
+
+  const d = new Date();
+  const z = (n: number) => ('0' + n).slice(-2);
+  const fileName = `Inventaire_Frigos_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.xlsx`;
   XLSX.writeFile(wb, fileName);
   return { ok: true, message: `Export Excel téléchargé (${fileName}).` };
 }

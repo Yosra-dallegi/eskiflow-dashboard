@@ -2,7 +2,7 @@ import React from 'react';
 import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface SidebarProps {
-  activeTab: 'pOverview' | 'pFrigos' | 'pVisites';
+  activeTab: 'pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire';
 
   // Overview filters (Multi-select)
   filterChefs: string[];
@@ -108,6 +108,29 @@ interface SidebarProps {
   vSearch?: string;
   setVSearch?: (v: string) => void;
   onResetVisites?: () => void;
+
+  // Inventaire Frigos filters (Direction & Logistique)
+  iSearch?: string;
+  setISearch?: (v: string) => void;
+  iDateFrom?: string;
+  setIDateFrom?: (v: string) => void;
+  iDateTo?: string;
+  setIDateTo?: (v: string) => void;
+  iDepots?: string[];
+  setIDepots?: (v: string[]) => void;
+  uniqueInvDepots?: string[];
+  iHabillages?: string[];
+  setIHabillages?: (v: string[]) => void;
+  uniqueInvHabillages?: string[];
+  iEtats?: string[];
+  setIEtats?: (v: string[]) => void;
+  iStatuts?: string[];
+  setIStatuts?: (v: string[]) => void;
+  uniqueInvStatuts?: string[];
+  iUsers?: string[];
+  setIUsers?: (v: string[]) => void;
+  uniqueInvUsers?: string[];
+  onResetInventaire?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -198,7 +221,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   uniqueVisVisiteurs = [],
   vSearch = '',
   setVSearch,
-  onResetVisites
+  onResetVisites,
+
+  iSearch = '',
+  setISearch,
+  iDateFrom = '',
+  setIDateFrom,
+  iDateTo = '',
+  setIDateTo,
+  iDepots = [],
+  setIDepots,
+  uniqueInvDepots = [],
+  iHabillages = [],
+  setIHabillages,
+  uniqueInvHabillages = [],
+  iEtats = [],
+  setIEtats,
+  iStatuts = [],
+  setIStatuts,
+  uniqueInvStatuts = [],
+  iUsers = [],
+  setIUsers,
+  uniqueInvUsers = [],
+  onResetInventaire
 }) => {
   const isVisitesMode = activeTab === 'pVisites';
   return (
@@ -570,6 +615,102 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onResetVisites}
             className="w-full mt-2 py-2 text-xs font-semibold text-slate-200 bg-[#141A24] hover:bg-slate-800 rounded-xl border border-slate-700 transition cursor-pointer"
+          >
+            Réinitialiser les filtres
+          </button>
+        </div>
+      )}
+
+      {/* Inventaire Frigos Filters (Direction & Service Logistique) */}
+      {activeTab === 'pInventaire' && setISearch && setIDateFrom && setIDateTo && setIDepots && setIHabillages && setIEtats && setIStatuts && setIUsers && onResetInventaire && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h2 className="text-sm font-semibold text-slate-900 tracking-tight">
+              Filtres Inventaire
+            </h2>
+            <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+              Dépôts
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="filter-inv-search" className="text-xs font-medium text-slate-700 block">
+              Recherche série / ID
+            </label>
+            <input
+              id="filter-inv-search"
+              type="text"
+              placeholder="N° série, ID, dépôt, agent…"
+              value={iSearch}
+              onChange={(e) => setISearch(e.target.value)}
+              className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-slate-700 block">Date inventaire (du / au)</span>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                aria-label="Date inventaire début"
+                value={iDateFrom}
+                onChange={(e) => setIDateFrom(e.target.value)}
+                className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500"
+              />
+              <input
+                type="date"
+                aria-label="Date inventaire fin"
+                value={iDateTo}
+                onChange={(e) => setIDateTo(e.target.value)}
+                className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <MultiSelectFilter
+            label="Dépôt"
+            placeholder="Tous les dépôts"
+            options={uniqueInvDepots}
+            selectedValues={iDepots}
+            onChange={setIDepots}
+          />
+
+          <MultiSelectFilter
+            label="État global"
+            placeholder="Tous les états"
+            options={['Bon état', 'À planifier', 'Urgent', 'Non réparable']}
+            selectedValues={iEtats}
+            onChange={setIEtats}
+          />
+
+          <MultiSelectFilter
+            label="Habillage"
+            placeholder="Tous les habillages"
+            options={uniqueInvHabillages}
+            selectedValues={iHabillages}
+            onChange={setIHabillages}
+          />
+
+          <MultiSelectFilter
+            label="Statut déclaré"
+            placeholder="Tous les statuts"
+            options={uniqueInvStatuts}
+            selectedValues={iStatuts}
+            onChange={setIStatuts}
+          />
+
+          <MultiSelectFilter
+            label="Contrôleur"
+            placeholder="Tous les utilisateurs"
+            options={uniqueInvUsers}
+            selectedValues={iUsers}
+            onChange={setIUsers}
+          />
+
+          <button
+            type="button"
+            onClick={onResetInventaire}
+            className="w-full mt-2 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
           >
             Réinitialiser les filtres
           </button>

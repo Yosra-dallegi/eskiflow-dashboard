@@ -368,7 +368,7 @@ export function getCdzForSupervisor(supervisorOrChef?: string): { cdzEmail: stri
   return undefined;
 }
 
-export type ModuleKey = 'pOverview' | 'pFrigos' | 'pVisites';
+export type ModuleKey = 'pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire';
 
 // Accès strictement confidentiel : Yosra Dallegi, Oubaiedallah Woissoissi, Sofiene Gafsi et Adnen Belhadj Yahia
 export const CONFIDENTIEL_VISITE_EMAILS: string[] = [
@@ -379,14 +379,37 @@ export const CONFIDENTIEL_VISITE_EMAILS: string[] = [
   'adnen.belhadjyahia@vilavi.tn'
 ];
 
+export const INVENTAIRE_DIRECTEUR_EMAILS: string[] = [
+  'yosra.dallegi@vilavi.tn',
+  'yosra.dallgi@vilavi.tn',
+  'sofiene.gafsi@vilavi.tn',
+  'adnen.belhadjyahia@vilavi.tn',
+  'oubaiedallah.woissoissi@vilavi.tn',
+  'rafik.khefifi@vilavi.tn'
+];
+
 export function isVisitesConfidentialAuthorized(accessMode?: string | null): boolean {
   if (!accessMode) return false;
   return CONFIDENTIEL_VISITE_EMAILS.includes(accessMode.trim().toLowerCase());
 }
 
+export function isInventaireAuthorized(
+  accessMode?: string | null,
+  customPermissions?: Record<string, CdzPermissions>
+): boolean {
+  if (!accessMode) return false;
+  const em = accessMode.trim().toLowerCase();
+  if (INVENTAIRE_DIRECTEUR_EMAILS.includes(em)) return true;
+  const userPerm = customPermissions && Object.prototype.hasOwnProperty.call(customPermissions, em)
+    ? customPermissions[em]
+    : DEFAULT_CDZ_PERMISSIONS[em];
+  return Boolean(userPerm?.allowedModules?.includes('pInventaire'));
+}
+
 export const ALL_MODULES: { key: ModuleKey; label: string; icon: string; desc: string }[] = [
   { key: 'pOverview', label: 'Suivi des Tâches', icon: 'tasks', desc: 'Performance commerciale, avancement et cartographie' },
-  { key: 'pFrigos', label: 'Suivi des Frigos', icon: 'frigos', desc: 'Parc de matériel, conformité GPS et détection des risques' }
+  { key: 'pFrigos', label: 'Suivi des Frigos', icon: 'frigos', desc: 'Parc de matériel, conformité GPS et détection des risques' },
+  { key: 'pInventaire', label: 'Inventaire Frigos (Direction & Logistique)', icon: 'inventaire', desc: 'État technique dépôt, diagnostics interne/externe et pannes' }
 ];
 
 export interface CdzPermissions {
@@ -701,6 +724,11 @@ export function isModuleAllowed(
 
   // Admin exclusif
   if (ADMIN_EMAILS_SET.has(email)) return true;
+
+  // Inventaire Frigos réservé aux Directeurs et aux comptes explicitement autorisés (Service Logistique)
+  if (moduleKey === 'pInventaire') {
+    return isInventaireAuthorized(email, customPermissions);
+  }
 
   // 1. Permissions explicites (personnalisées ou par défaut)
   const userPerm = hasOwnPerm(customPermissions, email) || DEFAULT_CDZ_PERMISSIONS[email];

@@ -12,18 +12,20 @@ import {
   Crown,
   Lock,
   LogOut,
-  Link2
+  Link2,
+  ClipboardCheck
 } from 'lucide-react';
 import { CDZ_LIST, ManagerUser, SUPERVISOR_PROFILES } from '../data/cdzHierarchy';
 
 interface NavbarProps {
-  activeTab: 'pOverview' | 'pFrigos' | 'pVisites';
-  setActiveTab: (tab: 'pOverview' | 'pFrigos' | 'pVisites') => void;
+  activeTab: 'pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire';
+  setActiveTab: (tab: 'pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire') => void;
   accessMode: string;
   onAccessModeChange: (mode: string) => void;
   managersList?: ManagerUser[];
-  allowedModules?: ('pOverview' | 'pFrigos' | 'pVisites')[];
-  canAccessVisites?: boolean; // Strictement réservé à Sofiene Gafsi, Oubaied et Yosra Dallegi
+  allowedModules?: ('pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire')[];
+  canAccessVisites?: boolean; // Strictement réservé à Sofiene Gafsi, Oubaied, Adnen et Yosra Dallegi
+  canAccessInventaire?: boolean; // Directeurs & Service Logistique
   lastMaj: string;
   onRefresh: () => void;
   onExport: () => void;
@@ -46,6 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   managersList,
   allowedModules,
   canAccessVisites = false,
+  canAccessInventaire = false,
   lastMaj,
   onRefresh,
   onExport,
@@ -191,6 +194,20 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>Visites Clients</span>
+              </button>
+            )}
+            {canAccessInventaire && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('pInventaire')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
+                  activeTab === 'pInventaire'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                }`}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                <span>Inventaire</span>
               </button>
             )}
           </div>
@@ -370,6 +387,20 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Lock className="w-3.5 h-3.5" />
               <span>Visites</span>
+            </button>
+          )}
+          {canAccessInventaire && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('pInventaire')}
+              className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition text-center cursor-pointer flex items-center justify-center gap-1.5 ${
+                activeTab === 'pInventaire'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              <span>Inventaire</span>
             </button>
           )}
         </div>

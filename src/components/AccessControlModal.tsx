@@ -711,6 +711,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                     >
                       <option value="Chef de Zone">Chef de Zone</option>
                       <option value="Superviseur">Superviseur</option>
+                      <option value="Service Logistique">Service Logistique</option>
                       <option value="Manager Commercial">Manager Commercial</option>
                       <option value="Auditeur & Contrôle">Auditeur & Contrôle</option>
                       <option value="Direction">Direction</option>

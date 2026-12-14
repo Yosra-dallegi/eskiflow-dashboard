@@ -1,4 +1,4 @@
-import type { TaskItem, RealisationData, FrigoData, VisiteItem, VisiteData } from '../types/task';
+import type { TaskItem, RealisationData, FrigoData, VisiteItem, VisiteData, InventaireData } from '../types/task';
 
 // IndexedDB Helper for high-volume data (e.g. 7,122+ frigos, tens of thousands of rows)
 const DB_NAME = 'EskimoPanameDB';
@@ -108,6 +108,7 @@ const REAL_KEY = 'eskimo_paname_realisation';
 const FRZ_KEY = 'eskimo_paname_frigos';
 const VISITES_KEY = 'eskimo_paname_visites';
 const VISITES_RECONCIL_KEY = 'eskimo_paname_visites_reconcil';
+const INVENTAIRE_KEY = 'eskimo_paname_inventaire';
 const MAJ_KEY = 'eskimo_paname_last_maj';
 const ACCESS_MODE_KEY = 'eskimo_paname_access_mode';
 const CDZ_PERMISSIONS_KEY = 'eskimo_paname_cdz_permissions';
@@ -160,6 +161,20 @@ export const storageService = {
     try {
       await idbDelete(VISITES_RECONCIL_KEY);
       await idbDelete(VISITES_KEY);
+    } catch {}
+  },
+
+  async saveInventaireData(data: InventaireData) {
+    await idbSet(INVENTAIRE_KEY, data);
+  },
+
+  async loadInventaireData(): Promise<InventaireData | null> {
+    return await idbGet<InventaireData>(INVENTAIRE_KEY);
+  },
+
+  async clearInventaireData() {
+    try {
+      await idbDelete(INVENTAIRE_KEY);
     } catch {}
   },
 
@@ -325,6 +340,7 @@ export const storageService = {
         FRZ_KEY,
         VISITES_KEY,
         VISITES_RECONCIL_KEY,
+        INVENTAIRE_KEY,
         MAJ_KEY,
         ACCESS_MODE_KEY,
         CDZ_PERMISSIONS_KEY,

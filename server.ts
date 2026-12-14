@@ -29,6 +29,8 @@ const CONFIG_DRIVE = {
   FRIGOS_SHEET: 'FREEZER_LISTING',
   FRIGOS_MOUVEMENTS_FILE_ID: '1Cb8MOtP1-q1iOHMr2k-OB_uBtxumUrcU',
   FRIGOS_MOUVEMENTS_SHEET: 'FREEZER_LIV',
+  FRIGOS_INVENTAIRE_FILE_ID: '1v8PH9H7-huFoYPdh_ixuT8GGqyxKY1N1ob_S0hNI4NQ',
+  FRIGOS_INVENTAIRE_SHEET: 'Inventaire FRZ',
   CLIENTS_FILE_ID: '14g_5J2EDKs48CUGGdvHGPOhnuRhmx2mw',
   TASKS_FILE_ID: process.env.TASKS_FILE_ID || '1VwA9HBrPxmdgarXdBIHEmivx1JgYfvQ3vzpEqZYCexE',
   TASKS_GID: '2091396533',
@@ -70,6 +72,7 @@ const CLIENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'clients_base_cache.xls
 const TASKS_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'eskiflow_taches.csv');
 const FRIGOS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_cache.xlsx');
 const FRIGOS_MOUVEMENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_mouvements_cache.xlsx');
+const FRIGOS_INVENTAIRE_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_inventaire_cache.xlsx');
 const VISITES_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'visites_cache.csv');
 const VISITES_SAMPLE_XLSX = path.resolve(SERVER_DATA_DIR, 'visite_client_sample.xlsx');
 
@@ -154,7 +157,7 @@ function hasForbiddenKeys(value: unknown): boolean {
 // =========================================================================
 // USERS, HIERARCHY & RBAC DEFINITIONS (SELF-CONTAINED)
 // =========================================================================
-type ModuleKey = 'pOverview' | 'pFrigos' | 'pVisites';
+type ModuleKey = 'pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire';
 
 interface AuthUser {
   email: string;
@@ -163,6 +166,7 @@ interface AuthUser {
   isAdmin: boolean;
   isGlobalManager: boolean;
   canAccessVisites: boolean;
+  canAccessInventaire?: boolean;
   allowedModules: ModuleKey[];
   mustChangePassword?: boolean;
 }
@@ -210,6 +214,16 @@ const CONFIDENTIEL_VISITE_EMAILS = [
   'sofiene.gafsi@vilavi.tn',
   'adnen.belhadjyahia@vilavi.tn'
 ];
+
+// Directeurs ayant accès par défaut à l'Inventaire Frigos (+ comptes Service Logistique autorisés dans cdz_permissions.json)
+const INVENTAIRE_DIRECTEUR_EMAILS = new Set([
+  'yosra.dallegi@vilavi.tn',
+  'yosra.dallgi@vilavi.tn',
+  'sofiene.gafsi@vilavi.tn',
+  'adnen.belhadjyahia@vilavi.tn',
+  'oubaiedallah.woissoissi@vilavi.tn',
+  'rafik.khefifi@vilavi.tn'
+]);
 
 const DEFAULT_MANAGERS: ManagerUser[] = [
   { email: 'yosra.dallegi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction Commerciale' },
@@ -600,7 +614,7 @@ function buildAuthUser(emailLower: string): AuthUser {
   let baseModules: ModuleKey[];
   if (userPerm && Array.isArray(userPerm.allowedModules)) {
     baseModules = userPerm.allowedModules.filter(
-      (m): m is ModuleKey => m === 'pOverview' || m === 'pFrigos' || m === 'pVisites'
+      (m): m is ModuleKey => m === 'pOverview' || m === 'pFrigos' || m === 'pVisites' || m === 'pInventaire'
     );
   } else if (isAdmin || isGlobalManager || cdz || sup || collab) {
     baseModules = ['pOverview', 'pFrigos'];
@@ -612,6 +626,10 @@ function buildAuthUser(emailLower: string): AuthUser {
   if (canAccessVisites) {
     allowedSet.add('pVisites');
   }
+  if (isAdmin || INVENTAIRE_DIRECTEUR_EMAILS.has(em)) {
+    allowedSet.add('pInventaire');
+  }
+  const canAccessInventaire = allowedSet.has('pInventaire');
 
   const nom = userPerm?.nom || mgr?.nom || cdz?.name || sup?.nom || collab?.nom || em;
   const role = isAdmin
@@ -628,6 +646,7 @@ function buildAuthUser(emailLower: string): AuthUser {
     isAdmin,
     isGlobalManager,
     canAccessVisites,
+    canAccessInventaire,
     allowedModules: Array.from(allowedSet),
     mustChangePassword: !hasCustomPassword
   };
@@ -3040,6 +3059,202 @@ async function loadFrigosMouvementsPayload(
   };
 }
 
+const INVENTAIRE_EXT_KEYS = [
+  { key: 'vitre', candidates: ['vitre'] },
+  { key: 'cles', candidates: ['cles', 'cle'] },
+  { key: 'roues', candidates: ['roues', 'roue'] },
+  { key: 'carrosserie', candidates: ['carrosserie'] },
+  { key: 'poignees', candidates: ['poignees', 'poignee'] },
+  { key: 'cacheMoteur', candidates: ['cache_moteur', 'cachemoteur'] },
+  { key: 'afficheur', candidates: ['afficheur'] },
+  { key: 'led', candidates: ['led'] }
+] as const;
+
+const INVENTAIRE_INT_KEYS = [
+  { key: 'compresseur', candidates: ['compresseur'] },
+  { key: 'bouchage', candidates: ['bouchage'] },
+  { key: 'transformateur', candidates: ['transformateur'] },
+  { key: 'cable', candidates: ['cable'] },
+  { key: 'fuite', candidates: ['fuite'] },
+  { key: 'thermostat', candidates: ['thermostat'] },
+  { key: 'panneElec', candidates: ['panne_elec', 'panne_electrique'] }
+] as const;
+
+async function parseFrigosInventaireRows(rawData: any[][]) {
+  const headers = (rawData[0] || []).map(norm);
+  const colIdx = buildHeaderIndex(headers);
+  const colAt = (name: string | null) => (name && colIdx[name] !== undefined ? colIdx[name] : -1);
+
+  const iId = colAt(findCol(headers, 'id_inventaire', 'id'));
+  const iDate = colAt(findCol(headers, 'date_inventaire', 'date'));
+  const iUser = colAt(findCol(headers, 'utilisateur', 'user', 'email'));
+  const iDepot = colAt(findCol(headers, 'depot', 'zone'));
+  const iSerial = colAt(findCol(headers, 'numero_serie', 'serialnumber', 'serial', 'n_serie'));
+  const iHabillage = colAt(findCol(headers, 'habillage', 'habilliage', 'marque'));
+  const iImage = colAt(findCol(headers, 'image', 'photo'));
+  const iStatut = colAt(findCol(headers, 'statut', 'etat'));
+
+  const extCols = INVENTAIRE_EXT_KEYS.map((f) => ({ key: f.key, col: colAt(findCol(headers, ...f.candidates)) }));
+  const intCols = INVENTAIRE_INT_KEYS.map((f) => ({ key: f.key, col: colAt(findCol(headers, ...f.candidates)) }));
+
+  const itemsWithSort: Array<{ sortTs: number; item: Record<string, any> }> = [];
+  for (let rIdx = 1; rIdx < rawData.length; rIdx++) {
+    if (rIdx % 2500 === 0) await yieldToEventLoop();
+    const row = rawData[rIdx];
+    if (!isNonEmptyRow(row)) continue;
+
+    const serial = String(iSerial >= 0 && row[iSerial] != null ? row[iSerial] : '').trim();
+    const id = String(iId >= 0 && row[iId] != null ? row[iId] : '').trim() || `INV-${rIdx}`;
+    if (!serial && !id) continue;
+
+    const parsedDate = parseFrigoMouvementDate(iDate >= 0 ? row[iDate] : '');
+    const utilisateur = String(iUser >= 0 && row[iUser] != null ? row[iUser] : '').trim().toLowerCase();
+    const depot = String(iDepot >= 0 && row[iDepot] != null ? row[iDepot] : '').trim().toUpperCase();
+    const habillage = String(iHabillage >= 0 && row[iHabillage] != null ? row[iHabillage] : '').trim();
+    const image = String(iImage >= 0 && row[iImage] != null ? row[iImage] : '').trim();
+    const statut = String(iStatut >= 0 && row[iStatut] != null ? row[iStatut] : '').trim();
+
+    let nbPlanifier = 0;
+    let nbUrgent = 0;
+    let nbNonReparable = 0;
+    let nbBonEtat = 0;
+
+    const tallyDiag = (val: string) => {
+      const low = val.toLowerCase();
+      if (!low) return;
+      if (low.includes('non réparable') || low.includes('non reparable')) nbNonReparable++;
+      else if (low.includes('urgent')) nbUrgent++;
+      else if (low.includes('planifier')) nbPlanifier++;
+      else if (low.includes('bon') || low.includes('neuf')) nbBonEtat++;
+    };
+
+    const diagExterne: Record<string, string> = {};
+    for (const fc of extCols) {
+      const val = String(fc.col >= 0 && row[fc.col] != null ? row[fc.col] : '').trim();
+      diagExterne[fc.key] = val;
+      tallyDiag(val);
+    }
+
+    const diagInterne: Record<string, string> = {};
+    for (const fc of intCols) {
+      const val = String(fc.col >= 0 && row[fc.col] != null ? row[fc.col] : '').trim();
+      diagInterne[fc.key] = val;
+      tallyDiag(val);
+    }
+
+    const statutLow = statut.toLowerCase();
+    let etatGlobal: 'Bon état' | 'À planifier' | 'Urgent' | 'Non réparable' = 'Bon état';
+    if (statutLow.includes('irréparable') || statutLow.includes('irreparable') || statutLow.includes('ferraille') || nbNonReparable > 0) {
+      etatGlobal = 'Non réparable';
+    } else if (nbUrgent > 0) {
+      etatGlobal = 'Urgent';
+    } else if (nbPlanifier > 0 || statutLow.includes('réparer') || statutLow.includes('reparer')) {
+      etatGlobal = 'À planifier';
+    }
+
+    const item: Record<string, any> = {
+      id,
+      date: parsedDate.date,
+      utilisateur,
+      depot,
+      serial,
+      habillage,
+      image,
+      statut,
+      diagExterne,
+      diagInterne,
+      nbPlanifier,
+      nbUrgent,
+      nbNonReparable,
+      nbBonEtat,
+      etatGlobal
+    };
+    if (parsedDate.heure) item.heure = parsedDate.heure;
+
+    itemsWithSort.push({ sortTs: parsedDate.sortTs, item });
+  }
+
+  itemsWithSort.sort((a, b) => b.sortTs - a.sortTs);
+  return itemsWithSort.map((entry) => entry.item);
+}
+
+async function loadFrigosInventairePayload(fileId: string, sheetParam: string, diskOnly: boolean) {
+  const majStr = formatMajDate();
+  let buffer: Buffer | null = null;
+  let isLiveInventaire = false;
+
+  if (!diskOnly) {
+    try {
+      buffer = await downloadDriveFileBuffer(fileId);
+      if (buffer && buffer.length > 1000) {
+        isLiveInventaire = true;
+        try {
+          writeFileAtomic(FRIGOS_INVENTAIRE_CACHE_XLSX, buffer);
+        } catch {}
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('Erreur download Drive inventaire frigos, essai du cache local:', msg);
+    }
+  }
+
+  if (!buffer && fs.existsSync(FRIGOS_INVENTAIRE_CACHE_XLSX)) {
+    buffer = fs.readFileSync(FRIGOS_INVENTAIRE_CACHE_XLSX);
+  }
+
+  if (!buffer) {
+    if (diskOnly) return null;
+    throw new Error("Impossible de télécharger le fichier d'inventaire frigos.");
+  }
+
+  let bufToParse: Buffer | null = buffer;
+  buffer = null;
+
+  const { targetSheetName, items } = await withXlsxParseLock(async () => {
+    const workbook = XLSX.read(bufToParse!, { type: 'buffer', ...XLSX_READ_OPTS });
+    bufToParse = null;
+    const sheetNames = workbook.SheetNames;
+    let resolvedSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase().trim());
+    if (!resolvedSheetName) {
+      resolvedSheetName = sheetNames.find((s) => s.toLowerCase().includes('inventaire frz') || s.toLowerCase().includes('inventaire'));
+    }
+    if (!resolvedSheetName) resolvedSheetName = sheetNames[0];
+
+    const sheet = workbook.Sheets[resolvedSheetName];
+    if (!sheet) {
+      const notFoundErr = new Error(`Feuille '${sheetParam}' introuvable dans le classeur.`) as Error & { statusCode?: number };
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+
+    const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+    if (!rawData || rawData.length < 2) {
+      const emptyErr = new Error('La feuille inventaire ne contient aucune ligne.') as Error & { statusCode?: number };
+      emptyErr.statusCode = 400;
+      throw emptyErr;
+    }
+
+    const parsedItems = await parseFrigosInventaireRows(rawData);
+    rawData.length = 0;
+
+    return { targetSheetName: resolvedSheetName, items: parsedItems };
+  });
+
+  return {
+    _isLive: isLiveInventaire,
+    success: true,
+    type: 'inventaire',
+    fileId,
+    sheet: targetSheetName,
+    maj: majStr,
+    source: isLiveInventaire
+      ? `Google Drive (${fileId} - ${targetSheetName})`
+      : `Cache local Inventaire Frigos (${targetSheetName})`,
+    total: items.length,
+    items
+  };
+}
+
 async function loadFrigosPayload(fileId: string, sheetParam: string, diskOnly: boolean) {
   const startFrigos = Date.now();
   const majStr = formatMajDate();
@@ -3306,6 +3521,31 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
     }
 
     // -------------------------------------------------------------
+    // CAS 0B : INVENTAIRE FRIGOS (DIRECTEURS & SERVICE LOGISTIQUE)
+    // -------------------------------------------------------------
+    if (type === 'inventaire') {
+      if (!authUser.isAdmin && !authUser.canAccessInventaire && !authUser.allowedModules.includes('pInventaire')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Accès réservé à la Direction et au Service Logistique'
+        });
+      }
+
+      const fileId = queryFileId || CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID;
+      const sheetParam = String(req.query.sheet || CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET).trim();
+      const cacheKey = `inventaire:${fileId}:${sheetParam}`;
+
+      const result = await withSyncCache(
+        cacheKey,
+        forceRefresh,
+        () => loadFrigosInventairePayload(fileId, sheetParam, false),
+        () => loadFrigosInventairePayload(fileId, sheetParam, true).catch(() => null)
+      );
+
+      return sendJsonCompressed(req, res, result);
+    }
+
+    // -------------------------------------------------------------
     // CAS 1 : VUE D'ENSEMBLE (Tâches & Base Clients)
     // -------------------------------------------------------------
     if (type === 'overview' || type === 'tasks') {
@@ -3462,6 +3702,31 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
           }
         });
       }
+
+      return sendJsonCompressed(req, res, result);
+    }
+
+    // -------------------------------------------------------------
+    // CAS 0B : INVENTAIRE FRIGOS (DIRECTEURS & SERVICE LOGISTIQUE)
+    // -------------------------------------------------------------
+    if (type === 'inventaire') {
+      if (!authUser.isAdmin && !authUser.canAccessInventaire && !authUser.allowedModules.includes('pInventaire')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Accès réservé à la Direction et au Service Logistique'
+        });
+      }
+
+      const fileId = queryFileId || CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID;
+      const sheetParam = String(req.query.sheet || CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET).trim();
+      const cacheKey = `inventaire:${fileId}:${sheetParam}`;
+
+      const result = await withSyncCache(
+        cacheKey,
+        forceRefresh,
+        () => loadFrigosInventairePayload(fileId, sheetParam, false),
+        () => loadFrigosInventairePayload(fileId, sheetParam, true).catch(() => null)
+      );
 
       return sendJsonCompressed(req, res, result);
     }

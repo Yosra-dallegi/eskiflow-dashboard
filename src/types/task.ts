@@ -201,7 +201,8 @@ export interface AuthUser {
   isAdmin: boolean;
   isGlobalManager: boolean;
   canAccessVisites: boolean;
-  allowedModules: ('pOverview' | 'pFrigos' | 'pVisites')[];
+  canAccessInventaire?: boolean;
+  allowedModules: ('pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire')[];
   mustChangePassword?: boolean;
 }
 
@@ -211,6 +212,53 @@ export interface FrigoMouvement {
   serial: string;
   codeClient: string;
   nomClient: string;
+}
+
+export interface FrigoInventaireDiagExterne {
+  vitre: string;
+  cles: string;
+  roues: string;
+  carrosserie: string;
+  poignees: string;
+  cacheMoteur: string;
+  afficheur: string;
+  led: string;
+}
+
+export interface FrigoInventaireDiagInterne {
+  compresseur: string;
+  bouchage: string;
+  transformateur: string;
+  cable: string;
+  fuite: string;
+  thermostat: string;
+  panneElec: string;
+}
+
+export interface FrigoInventaireItem {
+  id: string;
+  date: string;
+  heure?: string;
+  utilisateur: string;
+  depot: string;
+  serial: string;
+  habillage: string;
+  image: string;
+  statut: string;
+  diagExterne: FrigoInventaireDiagExterne;
+  diagInterne: FrigoInventaireDiagInterne;
+  nbPlanifier: number;
+  nbUrgent: number;
+  nbNonReparable: number;
+  nbBonEtat: number;
+  etatGlobal: 'Bon état' | 'À planifier' | 'Urgent' | 'Non réparable';
+}
+
+export interface InventaireData {
+  items: FrigoInventaireItem[];
+  maj: string;
+  total?: number;
+  source?: string;
 }
 
 export interface FrigoFilters {
