@@ -249,7 +249,9 @@ export const EMAIL_TO_NAME: Record<string, string> = {
   'maher.benmansour@vilavi.tn': 'BEN MANSOUR MAHER',
   'abdelmajid.chouchene@vilavi.tn': 'CHOUCHENE ABDELMAJID',
   'anis.kouki@vilavi.tn': 'KOUKI ANIS',
-  'zaineb.zarrouki@vilavi.tn': 'Zaineb Zarrouki'
+  'zaineb.zarrouki@vilavi.tn': 'Zaineb Zarrouki',
+  'bechir.h@vilavi.tn': 'Bechir H',
+  'tawef.khlifi@vilavi.tn': 'Tawef Khlifi'
 };
 
 // =========================================================================
@@ -384,8 +386,13 @@ export const INVENTAIRE_DIRECTEUR_EMAILS: string[] = [
   'yosra.dallgi@vilavi.tn',
   'sofiene.gafsi@vilavi.tn',
   'adnen.belhadjyahia@vilavi.tn',
-  'oubaiedallah.woissoissi@vilavi.tn',
-  'rafik.khefifi@vilavi.tn'
+  'oubaiedallah.woissoissi@vilavi.tn'
+];
+
+export const INVENTAIRE_LOGISTIQUE_EMAILS: string[] = [
+  'bechir.h@vilavi.tn',
+  'tawef.khlifi@vilavi.tn',
+  'zaineb.zarrouki@vilavi.tn'
 ];
 
 export function isVisitesConfidentialAuthorized(accessMode?: string | null): boolean {
@@ -399,7 +406,7 @@ export function isInventaireAuthorized(
 ): boolean {
   if (!accessMode) return false;
   const em = accessMode.trim().toLowerCase();
-  if (INVENTAIRE_DIRECTEUR_EMAILS.includes(em)) return true;
+  if (INVENTAIRE_DIRECTEUR_EMAILS.includes(em) || INVENTAIRE_LOGISTIQUE_EMAILS.includes(em)) return true;
   const userPerm = customPermissions && Object.prototype.hasOwnProperty.call(customPermissions, em)
     ? customPermissions[em]
     : DEFAULT_CDZ_PERMISSIONS[em];
@@ -432,7 +439,7 @@ export interface SupervisorProfile {
 export interface Collaborateur {
   email: string;
   nom: string;
-  role: 'CDZ' | 'SUP' | 'PRV' | 'Direction' | 'Back-Office';
+  role: 'CDZ' | 'SUP' | 'PRV' | 'Direction' | 'Back-Office' | 'Service Logistique';
 }
 
 export const ALL_COLLABORATORS: Collaborateur[] = [
@@ -481,7 +488,9 @@ export const ALL_COLLABORATORS: Collaborateur[] = [
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
   { email: 'adnen.belhadjyahia@vilavi.tn', nom: 'Adnen Belhadj Yahia', role: 'Direction' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' },
-  { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' }
+  { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' },
+  { email: 'bechir.h@vilavi.tn', nom: 'Bechir H', role: 'Service Logistique' },
+  { email: 'tawef.khlifi@vilavi.tn', nom: 'Tawef Khlifi', role: 'Service Logistique' }
 ];
 
 export const DEFAULT_CDZ_PERMISSIONS: Record<string, CdzPermissions> = {
@@ -560,11 +569,25 @@ export const DEFAULT_CDZ_PERMISSIONS: Record<string, CdzPermissions> = {
     role: 'Manager Opérations'
   },
   'zaineb.zarrouki@vilavi.tn': {
-    allowedModules: ['pOverview', 'pFrigos'],
+    allowedModules: ['pOverview', 'pFrigos', 'pInventaire'],
     allowedTeamEmails: [],
     isGlobalManager: true,
     nom: 'Zaineb Zarrouki',
     role: 'Back-Office National'
+  },
+  'bechir.h@vilavi.tn': {
+    allowedModules: ['pInventaire'],
+    allowedTeamEmails: [],
+    isGlobalManager: false,
+    nom: 'Bechir H',
+    role: 'Service Logistique'
+  },
+  'tawef.khlifi@vilavi.tn': {
+    allowedModules: ['pInventaire'],
+    allowedTeamEmails: [],
+    isGlobalManager: false,
+    nom: 'Tawef Khlifi',
+    role: 'Service Logistique'
   }
 };
 

@@ -215,14 +215,20 @@ const CONFIDENTIEL_VISITE_EMAILS = [
   'adnen.belhadjyahia@vilavi.tn'
 ];
 
-// Directeurs ayant accès par défaut à l'Inventaire Frigos (+ comptes Service Logistique autorisés dans cdz_permissions.json)
+// Directeurs ayant accès par défaut à l'Inventaire Frigos
 const INVENTAIRE_DIRECTEUR_EMAILS = new Set([
   'yosra.dallegi@vilavi.tn',
   'yosra.dallgi@vilavi.tn',
   'sofiene.gafsi@vilavi.tn',
   'adnen.belhadjyahia@vilavi.tn',
-  'oubaiedallah.woissoissi@vilavi.tn',
-  'rafik.khefifi@vilavi.tn'
+  'oubaiedallah.woissoissi@vilavi.tn'
+]);
+
+// Comptes Service Logistique & coordination autorisés par défaut sur l'Inventaire Frigos
+const INVENTAIRE_LOGISTIQUE_EMAILS = new Set([
+  'bechir.h@vilavi.tn',
+  'tawef.khlifi@vilavi.tn',
+  'zaineb.zarrouki@vilavi.tn'
 ]);
 
 const DEFAULT_MANAGERS                = [
@@ -460,7 +466,9 @@ const ALL_COLLABORATORS                                                 = [
   { email: 'sofiene.gafsi@vilavi.tn', nom: 'Sofiene Gafsi', role: 'Direction' },
   { email: 'adnen.belhadjyahia@vilavi.tn', nom: 'Adnen Belhadj Yahia', role: 'Direction' },
   { email: 'rafik.khefifi@vilavi.tn', nom: 'Rafik Khefifi', role: 'Direction' },
-  { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' }
+  { email: 'zaineb.zarrouki@vilavi.tn', nom: 'Zaineb Zarrouki', role: 'Back-Office' },
+  { email: 'bechir.h@vilavi.tn', nom: 'Bechir H', role: 'Service Logistique' },
+  { email: 'tawef.khlifi@vilavi.tn', nom: 'Tawef Khlifi', role: 'Service Logistique' }
 ];
 
 const SUPERVISOR_TO_CDZ                                                        = {};
@@ -492,11 +500,25 @@ let usedNoncesCache                                     = undefined;
 
 const DEFAULT_SERVER_PERMISSIONS                                 = {
   'zaineb.zarrouki@vilavi.tn': {
-    allowedModules: ['pOverview', 'pFrigos'],
+    allowedModules: ['pOverview', 'pFrigos', 'pInventaire'],
     allowedTeamEmails: [],
     isGlobalManager: true,
     nom: 'Zaineb Zarrouki',
-    role: 'Resp. Développement Commercial'
+    role: 'Back-Office National'
+  },
+  'bechir.h@vilavi.tn': {
+    allowedModules: ['pInventaire'],
+    allowedTeamEmails: [],
+    isGlobalManager: false,
+    nom: 'Bechir H',
+    role: 'Service Logistique'
+  },
+  'tawef.khlifi@vilavi.tn': {
+    allowedModules: ['pInventaire'],
+    allowedTeamEmails: [],
+    isGlobalManager: false,
+    nom: 'Tawef Khlifi',
+    role: 'Service Logistique'
   },
   'rafik.khefifi@vilavi.tn': {
     allowedModules: ['pOverview'],
@@ -587,6 +609,7 @@ async function consumeMagicNonce(nonce        , exp        )                {
 function isKnownUser(emailLower        )          {
   if (!emailLower || !emailLower.includes('@')) return false;
   if (ADMIN_EMAILS.has(emailLower)) return true;
+  if (INVENTAIRE_DIRECTEUR_EMAILS.has(emailLower) || INVENTAIRE_LOGISTIQUE_EMAILS.has(emailLower)) return true;
   if (getEffectiveManagers().some((m) => m.email.toLowerCase() === emailLower)) return true;
   if (CDZ_LIST.some((c) => c.email.toLowerCase() === emailLower)) return true;
   if (SUPERVISOR_PROFILES.some((s) => s.email.toLowerCase() === emailLower)) return true;
@@ -616,6 +639,8 @@ function buildAuthUser(emailLower        )           {
     baseModules = userPerm.allowedModules.filter(
       (m)                 => m === 'pOverview' || m === 'pFrigos' || m === 'pVisites' || m === 'pInventaire'
     );
+  } else if (INVENTAIRE_LOGISTIQUE_EMAILS.has(em) && collab?.role === 'Service Logistique') {
+    baseModules = ['pInventaire'];
   } else if (isAdmin || isGlobalManager || cdz || sup || collab) {
     baseModules = ['pOverview', 'pFrigos'];
   } else {
@@ -626,7 +651,7 @@ function buildAuthUser(emailLower        )           {
   if (canAccessVisites) {
     allowedSet.add('pVisites');
   }
-  if (isAdmin || INVENTAIRE_DIRECTEUR_EMAILS.has(em)) {
+  if (isAdmin || INVENTAIRE_DIRECTEUR_EMAILS.has(em) || INVENTAIRE_LOGISTIQUE_EMAILS.has(em)) {
     allowedSet.add('pInventaire');
   }
   const canAccessInventaire = allowedSet.has('pInventaire');

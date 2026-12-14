@@ -99,11 +99,30 @@
   "zaineb.zarrouki@vilavi.tn": {
     "allowedModules": [
       "pOverview",
-      "pFrigos"
+      "pFrigos",
+      "pInventaire"
     ],
     "allowedTeamEmails": [],
     "isGlobalManager": true,
     "nom": "Zaineb Zarrouki",
     "role": "Back-Office National"
+  },
+  "bechir.h@vilavi.tn": {
+    "allowedModules": [
+      "pInventaire"
+    ],
+    "allowedTeamEmails": [],
+    "isGlobalManager": false,
+    "nom": "Bechir H",
+    "role": "Service Logistique"
+  },
+  "tawef.khlifi@vilavi.tn": {
+    "allowedModules": [
+      "pInventaire"
+    ],
+    "allowedTeamEmails": [],
+    "isGlobalManager": false,
+    "nom": "Tawef Khlifi",
+    "role": "Service Logistique"
   }
 }

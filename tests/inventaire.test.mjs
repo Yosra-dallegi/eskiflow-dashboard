@@ -52,6 +52,7 @@ export function setMockPerms(next) {
 }
 export {
   INVENTAIRE_DIRECTEUR_EMAILS,
+  INVENTAIRE_LOGISTIQUE_EMAILS,
   isKnownUser,
   buildAuthUser,
   parseFrigosInventaireRows
@@ -61,8 +62,24 @@ export {
 const stripped = module.stripTypeScriptTypes(combinedTs, { mode: 'strip' });
 const mod = await import(`data:text/javascript;base64,${Buffer.from(stripped, 'utf8').toString('base64')}`);
 
-test('pInventaire RBAC allows Directeurs and Service Logistique, denies CDZ and SUP', () => {
-  mod.setMockPerms({});
+test('pInventaire RBAC allows Directeurs (without Rafik) and Bechir, Tawef, Zaineb; denies Rafik, CDZ, and SUP', () => {
+  // Simuler un cdz_permissions.json existant sur disque ne contenant ni Bechir/Tawef ni pInventaire pour Zaineb
+  mod.setMockPerms({
+    'rafik.khefifi@vilavi.tn': {
+      allowedModules: ['pOverview'],
+      allowedTeamEmails: [],
+      isGlobalManager: true,
+      nom: 'Rafik Khefifi',
+      role: 'Manager Opérations'
+    },
+    'zaineb.zarrouki@vilavi.tn': {
+      allowedModules: ['pOverview', 'pFrigos'],
+      allowedTeamEmails: [],
+      isGlobalManager: true,
+      nom: 'Zaineb Zarrouki',
+      role: 'Back-Office National'
+    }
+  });
 
   const yosra = mod.buildAuthUser('yosra.dallegi@vilavi.tn');
   const sofiene = mod.buildAuthUser('sofiene.gafsi@vilavi.tn');
@@ -70,13 +87,30 @@ test('pInventaire RBAC allows Directeurs and Service Logistique, denies CDZ and 
   const oubaied = mod.buildAuthUser('oubaiedallah.woissoissi@vilavi.tn');
   const rafik = mod.buildAuthUser('rafik.khefifi@vilavi.tn');
 
-  for (const dir of [yosra, sofiene, adnen, oubaied, rafik]) {
+  for (const dir of [yosra, sofiene, adnen, oubaied]) {
     assert.equal(dir.canAccessInventaire, true, `${dir.email} should access Inventaire`);
     assert.equal(dir.allowedModules.includes('pInventaire'), true, `${dir.email} missing pInventaire`);
   }
 
-  // Rafik has Inventaire (Directeur) but NOT Visites Confidentielles
+  // Rafik ne doit plus voir l'Inventaire Frigos ni Visites Confidentielles
+  assert.equal(rafik.canAccessInventaire, false);
+  assert.equal(rafik.allowedModules.includes('pInventaire'), false);
+  assert.deepEqual(rafik.allowedModules, ['pOverview']);
   assert.equal(rafik.canAccessVisites, false);
+
+  // Comptes Service Logistique & coordination configurés : Bechir, Tawef, Zaineb
+  for (const em of ['bechir.h@vilavi.tn', 'tawef.khlifi@vilavi.tn']) {
+    assert.equal(mod.isKnownUser(em), true, `${em} should be known`);
+    const u = mod.buildAuthUser(em);
+    assert.equal(u.canAccessInventaire, true, `${em} should access Inventaire`);
+    assert.equal(u.canAccessVisites, false, `${em} must not access Visites`);
+    assert.deepEqual(u.allowedModules, ['pInventaire']);
+  }
+
+  const zaineb = mod.buildAuthUser('zaineb.zarrouki@vilavi.tn');
+  assert.equal(zaineb.canAccessInventaire, true);
+  assert.equal(zaineb.canAccessVisites, false);
+  assert.deepEqual(zaineb.allowedModules, ['pOverview', 'pFrigos', 'pInventaire']);
 
   // CDZ and SUP must not access Inventaire by default
   const cdz = mod.buildAuthUser('mohamed.jouini@vilavi.tn');
@@ -85,25 +119,6 @@ test('pInventaire RBAC allows Directeurs and Service Logistique, denies CDZ and 
   assert.equal(cdz.allowedModules.includes('pInventaire'), false);
   assert.equal(sup.canAccessInventaire, false);
   assert.equal(sup.allowedModules.includes('pInventaire'), false);
-
-  // Dynamic Service Logistique account stored in cdz_permissions.json
-  mod.setMockPerms({
-    'logistique@vilavi.tn': {
-      name: 'Responsable Logistique',
-      role: 'Service Logistique',
-      isGlobalManager: false,
-      allowedCdz: [],
-      allowedSuperviseurs: [],
-      allowedModules: ['pInventaire']
-    }
-  });
-
-  assert.equal(mod.isKnownUser('logistique@vilavi.tn'), true);
-  const logUser = mod.buildAuthUser('logistique@vilavi.tn');
-  assert.equal(logUser.role, 'Service Logistique');
-  assert.equal(logUser.canAccessInventaire, true);
-  assert.equal(logUser.canAccessVisites, false);
-  assert.deepEqual(logUser.allowedModules, ['pInventaire']);
 });
 
 test('parseFrigosInventaireRows parses diagnostics, computes global status, and sorts newest-first', async () => {
