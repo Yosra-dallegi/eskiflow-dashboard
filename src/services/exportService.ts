@@ -263,6 +263,12 @@ export async function exportInventaireExcel(items: FrigoInventaireItem[]): Promi
     'Nb_NR (/15)': it.nbNonReparable,
     'Nb À planifier': it.nbPlanifier,
     'Nb Urgent': it.nbUrgent,
+    'Pièces de rechange dispo (Irréparable)':
+      it.statutFrigo === 'Irréparable'
+        ? (it.piecesRechange || [])
+            .map((p) => (p.etat === 'Neuf' ? `${p.label} (Neuf)` : p.label))
+            .join(', ') || 'Aucune'
+        : '',
     'État Global': it.etatGlobal,
     'Statut Déclaré (Feuille)': it.statut || '—',
     'Contrôleur': it.utilisateur || '—',

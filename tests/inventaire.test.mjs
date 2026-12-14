@@ -37,6 +37,7 @@ const combinedTs = `
 let __mockPerms = {};
 const readJsonFile = (p, f) => (p === 'perms.json' ? __mockPerms : f);
 const PERMISSIONS_FILE = 'perms.json';
+const REPO_PERMISSIONS_FILE = 'perms.json';
 const MANAGERS_FILE = 'mgrs.json';
 const PASSWORDS_FILE = 'pwds.json';
 const yieldToEventLoop = async () => {};
@@ -119,6 +120,26 @@ test('pInventaire RBAC allows Directeurs (without Rafik) and Bechir, Tawef, Zain
   assert.equal(cdz.allowedModules.includes('pInventaire'), false);
   assert.equal(sup.canAccessInventaire, false);
   assert.equal(sup.allowedModules.includes('pInventaire'), false);
+
+  // Vérifier que la création d'un seul compte personnalisé dans perms.json n'écrase pas DEFAULT_SERVER_PERMISSIONS
+  mod.setMockPerms({
+    'nouveau.logistique@vilavi.tn': {
+      allowedModules: ['pInventaire'],
+      allowedTeamEmails: [],
+      isGlobalManager: false,
+      nom: 'Nouveau Logistique',
+      role: 'Service Logistique'
+    }
+  });
+  const rafikAfter = mod.buildAuthUser('rafik.khefifi@vilavi.tn');
+  assert.deepEqual(rafikAfter.allowedModules, ['pOverview']);
+  assert.equal(rafikAfter.canAccessInventaire, false);
+  const zainebAfter = mod.buildAuthUser('zaineb.zarrouki@vilavi.tn');
+  assert.equal(zainebAfter.isGlobalManager, true);
+  assert.deepEqual(zainebAfter.allowedModules, ['pOverview', 'pFrigos', 'pInventaire']);
+  const customNew = mod.buildAuthUser('nouveau.logistique@vilavi.tn');
+  assert.equal(customNew.canAccessInventaire, true);
+  assert.deepEqual(customNew.allowedModules, ['pInventaire']);
 });
 
 test('parseFrigosInventaireRows parses diagnostics, computes global status, and sorts newest-first', async () => {
@@ -266,16 +287,28 @@ test('AppSheet Statut_Frigo branches match identically on server parser and clie
   assert.equal(byId.IRR.critiqueOk, false);
   assert.equal(byId.IRR.nbBonEtat, 14);
   assert.equal(byId.IRR.statutFrigo, 'Irréparable');
+  // 11 pièces physiques disponibles (12 pièces physiques moins Compresseur qui est Non réparable)
+  assert.equal(byId.IRR.piecesRechange.length, 11);
+  assert.equal(byId.IRR.piecesRechange.some((p) => p.label === 'Compresseur'), false);
+  assert.equal(byId.IRR.piecesRechange.some((p) => p.label === 'Thermostat'), true);
+  assert.equal(byId.IRR.piecesRechange.some((p) => p.label === 'Vitre'), true);
+
+  // Les frigos non-Irréparables ne doivent pas lister de pièces de rechange
+  assert.deepEqual(byId.NEUF.piecesRechange, []);
+  assert.deepEqual(byId.DISP.piecesRechange, []);
+  assert.deepEqual(byId.REP.piecesRechange, []);
+  assert.deepEqual(byId.NR15.piecesRechange, []);
 
   // Vérifier que computeInventaireStatutFrigo() côté front donne exactement les mêmes résultats
   for (const srvItem of parsed) {
-    const staleCached = { ...srvItem, statutFrigo: undefined, nbNeuf: undefined, critiqueOk: undefined };
+    const staleCached = { ...srvItem, statutFrigo: undefined, nbNeuf: undefined, critiqueOk: undefined, piecesRechange: undefined };
     const recomputed = clientHelpers.computeInventaireStatutFrigo(staleCached);
     assert.equal(recomputed.statutFrigo, srvItem.statutFrigo);
     assert.equal(recomputed.nbBonEtat, srvItem.nbBonEtat);
     assert.equal(recomputed.nbNeuf, srvItem.nbNeuf);
     assert.equal(recomputed.nbNonReparable, srvItem.nbNonReparable);
     assert.equal(recomputed.critiqueOk, srvItem.critiqueOk);
+    assert.deepEqual(recomputed.piecesRechange, srvItem.piecesRechange);
   }
 });
 

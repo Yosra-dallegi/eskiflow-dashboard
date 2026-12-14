@@ -132,6 +132,9 @@ interface SidebarProps {
   iUsers?: string[];
   setIUsers?: (v: string[]) => void;
   uniqueInvUsers?: string[];
+  iPieces?: string[];
+  setIPieces?: (v: string[]) => void;
+  uniqueInvPieces?: string[];
   onResetInventaire?: () => void;
 }
 
@@ -247,6 +250,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   iUsers = [],
   setIUsers,
   uniqueInvUsers = [],
+  iPieces = [],
+  setIPieces,
+  uniqueInvPieces = [],
   onResetInventaire
 }) => {
   const isVisitesMode = activeTab === 'pVisites';
@@ -679,14 +685,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onChange={setIDepots}
           />
 
-          <MultiSelectFilter
-            label="État global"
-            placeholder="Tous les états"
-            options={['Bon état', 'À planifier', 'Urgent', 'Non réparable']}
-            selectedValues={iEtats}
-            onChange={setIEtats}
-          />
-
           {setIStatutsFrigo && (
             <MultiSelectFilter
               label="Statut Frigo (calculé)"
@@ -696,6 +694,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onChange={setIStatutsFrigo}
             />
           )}
+
+          {setIPieces && uniqueInvPieces.length > 0 && (
+            <MultiSelectFilter
+              label="Pièce dispo (Irréparable)"
+              placeholder="Toutes les pièces"
+              options={uniqueInvPieces}
+              selectedValues={iPieces}
+              onChange={setIPieces}
+            />
+          )}
+
+          <MultiSelectFilter
+            label="État global"
+            placeholder="Tous les états"
+            options={['Bon état', 'À planifier', 'Urgent', 'Non réparable']}
+            selectedValues={iEtats}
+            onChange={setIEtats}
+          />
 
           <MultiSelectFilter
             label="Habillage"

@@ -22,7 +22,11 @@ import {
   Send,
   Info,
   AlertCircle,
-  Loader2
+  Loader2,
+  Download,
+  Upload,
+  HardDrive,
+  CheckCircle2
 } from 'lucide-react';
 import {
   CDZ_LIST,
@@ -39,7 +43,11 @@ import {
   resetUserPassword,
   hasCustomPassword,
   syncPasswordsStatusFromServer,
-  generateMagicToken
+  generateMagicToken,
+  AuthPersistenceStatus,
+  fetchPersistenceStatus,
+  fetchAuthBackup,
+  restoreAuthBackup
 } from '../services/authService';
 
 interface AccessControlModalProps {
@@ -103,6 +111,9 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
   const [pwdFeedback, setPwdFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isUpdatingPwd, setIsUpdatingPwd] = useState<boolean>(false);
   const [, setPwdVersion] = useState<number>(0);
+  const [persistenceStatus, setPersistenceStatus] = useState<AuthPersistenceStatus | null>(null);
+  const [isRestoringBackup, setIsRestoringBackup] = useState<boolean>(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (permissions) {
@@ -120,6 +131,9 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
     if (!isOpen) return;
     syncPasswordsStatusFromServer().then(() => {
       setPwdVersion((v) => v + 1);
+    });
+    fetchPersistenceStatus().then((st) => {
+      if (st) setPersistenceStatus(st);
     });
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -706,7 +720,14 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                     <select
                       id="create-user-role"
                       value={newRole}
-                      onChange={(e) => setNewRole(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewRole(val);
+                        if (val === 'Service Logistique') {
+                          setNewModules(['pInventaire']);
+                          setNewIsGlobal(false);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                     >
                       <option value="Chef de Zone">Chef de Zone</option>
@@ -1043,7 +1064,7 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
                           <span className="text-slate-300">|</span>
                           {allowedMods.map((m) => (
                             <span key={m} className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">
-                              {m === 'pOverview' ? 'Tâches' : m === 'pFrigos' ? 'Frigos' : 'Visites'}
+                              {m === 'pOverview' ? 'Tâches' : m === 'pFrigos' ? 'Frigos' : m === 'pInventaire' ? 'Inventaire' : 'Visites'}
                             </span>
                           ))}
                         </div>
@@ -1311,6 +1332,119 @@ export const AccessControlModal: React.FC<AccessControlModalProps> = ({
               <KeyRound className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
               <div className="text-xs text-blue-950 leading-relaxed">
                 <strong>Gestion des mots de passe :</strong> Définissez un mot de passe personnalisé (min. 6 caractères) ou réinitialisez-le au mot de passe initial standard (un nouveau mot de passe personnel sera demandé à la prochaine connexion) pour un compte n'ayant pas encore personnalisé son accès.
+              </div>
+            </div>
+
+            {/* État de persistance Render + Sauvegarde/Restauration JSON */}
+            <div className={`rounded-2xl p-4 border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+              persistenceStatus?.mode === 'ephemeral'
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+            }`}>
+              <div className="flex items-start gap-3 text-xs">
+                {persistenceStatus?.mode === 'ephemeral' ? (
+                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-1">
+                  <div className="font-bold flex items-center gap-2 flex-wrap">
+                    <HardDrive className="w-3.5 h-3.5" />
+                    <span>
+                      {persistenceStatus?.mode === 'upstash'
+                        ? 'Persistance Cloud Redis active — vos codes survivent aux mises à jour'
+                        : persistenceStatus?.mode === 'gist'
+                        ? 'Persistance Cloud GitHub Gist active — vos codes survivent aux mises à jour'
+                        : persistenceStatus?.mode === 'disk'
+                        ? `Disque persistant actif (${persistenceStatus.dataDir}) — vos codes survivent aux mises à jour`
+                        : 'Stockage temporaire (Render Free) — les codes personnalisés sont réinitialisés à chaque MAJ'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-90 leading-relaxed">
+                    {persistenceStatus?.mode === 'ephemeral'
+                      ? 'Pour conserver automatiquement tous vos codes sur Render Free sans Disque payant, ajoutez UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN (ou AUTH_PERSIST_GIST_ID + GITHUB_TOKEN) dans Render Environment, ou téléchargez une sauvegarde JSON avant chaque mise à jour.'
+                      : `${persistenceStatus?.customPasswordsCount ?? 0} mot(s) de passe personnalisé(s) et ${persistenceStatus?.savedUsersCount ?? 0} profil(s) enregistrés.${persistenceStatus?.lastRemoteSyncAt ? ` Dernière synchro cloud : ${new Date(persistenceStatus.lastRemoteSyncAt).toLocaleString('fr-FR')}.` : ''}`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setPwdFeedback(null);
+                    const res = await fetchAuthBackup();
+                    if (!res.ok || !res.data) {
+                      setPwdFeedback({ type: 'error', message: res.error || 'Impossible de générer la sauvegarde.' });
+                      return;
+                    }
+                    const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const d = new Date();
+                    const z = (n: number) => String(n).padStart(2, '0');
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `eskiflow_sauvegarde_acces_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    setPwdFeedback({ type: 'success', message: 'Sauvegarde des codes et accès téléchargée (.json).' });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 shadow-2xs cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Sauvegarder (.json)</span>
+                </button>
+
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setIsRestoringBackup(true);
+                    setPwdFeedback(null);
+                    try {
+                      const text = await file.text();
+                      const parsed = JSON.parse(text);
+                      const res = await restoreAuthBackup(parsed);
+                      if (res.ok) {
+                        setPwdVersion((v) => v + 1);
+                        if (parsed.permissions && typeof parsed.permissions === 'object') {
+                          setLocalPerms((prev) => ({ ...prev, ...parsed.permissions }));
+                        }
+                        if (Array.isArray(parsed.managers) && parsed.managers.length > 0) {
+                          setLocalManagers(parsed.managers);
+                        }
+                        const st = await fetchPersistenceStatus();
+                        if (st) setPersistenceStatus(st);
+                        setPwdFeedback({
+                          type: 'success',
+                          message: `Sauvegarde restaurée : ${res.restoredPasswords || 0} mot(s) de passe et ${res.restoredUsers || 0} profil(s) rechargés.`
+                        });
+                      } else {
+                        setPwdFeedback({ type: 'error', message: res.error || 'Échec de la restauration.' });
+                      }
+                    } catch {
+                      setPwdFeedback({ type: 'error', message: 'Fichier JSON invalide.' });
+                    } finally {
+                      setIsRestoringBackup(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={isRestoringBackup}
+                  onClick={() => restoreInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-2xs cursor-pointer disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isRestoringBackup ? 'Restauration...' : 'Restaurer (.json)'}</span>
+                </button>
               </div>
             </div>
 

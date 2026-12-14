@@ -1,4 +1,4 @@
-import type { FrigoFilters, FrigoInventaireItem, FrigoItem, StatutFrigoInventaire } from '../types/task';
+import type { FrigoFilters, FrigoInventaireItem, FrigoItem, PieceRechangeDispo, StatutFrigoInventaire } from '../types/task';
 
 /**
  * Échappe les caractères HTML spéciaux pour prévenir les injections XSS (notamment dans Leaflet).
@@ -105,9 +105,28 @@ function normDiagVal(v: unknown): string {
     .toLowerCase();
 }
 
+export const INVENTAIRE_SPARE_PART_LABELS: ReadonlyArray<{
+  key: string;
+  label: string;
+  group: 'ext' | 'int';
+}> = [
+  { key: 'vitre', label: 'Vitre', group: 'ext' },
+  { key: 'cles', label: 'Clés', group: 'ext' },
+  { key: 'roues', label: 'Roues', group: 'ext' },
+  { key: 'carrosserie', label: 'Carrosserie', group: 'ext' },
+  { key: 'poignees', label: 'Poignées', group: 'ext' },
+  { key: 'cacheMoteur', label: 'Cache Moteur', group: 'ext' },
+  { key: 'afficheur', label: 'Afficheur', group: 'ext' },
+  { key: 'led', label: 'LED', group: 'ext' },
+  { key: 'compresseur', label: 'Compresseur', group: 'int' },
+  { key: 'transformateur', label: 'Transformateur', group: 'int' },
+  { key: 'cable', label: 'Câble', group: 'int' },
+  { key: 'thermostat', label: 'Thermostat', group: 'int' }
+];
+
 /**
- * Calcule Nb_Bon, Nb_Neuf, Nb_NR, Critique_OK et Statut_Frigo selon la formule AppSheet officielle
- * sur les 15 points de contrôle (8 externes + 7 internes).
+ * Calcule Nb_Bon, Nb_Neuf, Nb_NR, Critique_OK, Statut_Frigo et les pièces de rechange disponibles (si Irréparable)
+ * selon la formule AppSheet officielle sur les 15 points de contrôle.
  */
 export function computeInventaireStatutFrigo(item: FrigoInventaireItem): FrigoInventaireItem {
   const ext = item.diagExterne || ({} as FrigoInventaireItem['diagExterne']);
@@ -158,6 +177,21 @@ export function computeInventaireStatutFrigo(item: FrigoInventaireItem): FrigoIn
   else if (nbBonEtat === 0) statutFrigo = 'Ferraille';
   else statutFrigo = 'Irréparable';
 
+  const piecesRechange: PieceRechangeDispo[] = [];
+  if (statutFrigo === 'Irréparable') {
+    for (const part of INVENTAIRE_SPARE_PART_LABELS) {
+      const rawVal = part.group === 'ext'
+        ? (ext as Record<string, string>)[part.key]
+        : (intl as Record<string, string>)[part.key];
+      const d = normDiagVal(rawVal);
+      if (d === 'neuf') {
+        piecesRechange.push({ key: part.key, label: part.label, etat: 'Neuf' });
+      } else if (d === 'en bon etat' || d === 'bon etat') {
+        piecesRechange.push({ key: part.key, label: part.label, etat: 'En bon état' });
+      }
+    }
+  }
+
   return {
     ...item,
     nbBonEtat,
@@ -166,6 +200,7 @@ export function computeInventaireStatutFrigo(item: FrigoInventaireItem): FrigoIn
     nbUrgent,
     nbPlanifier,
     critiqueOk,
-    statutFrigo
+    statutFrigo,
+    piecesRechange
   };
 }

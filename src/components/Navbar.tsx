@@ -15,7 +15,7 @@ import {
   Link2,
   ClipboardCheck
 } from 'lucide-react';
-import { CDZ_LIST, ManagerUser, SUPERVISOR_PROFILES } from '../data/cdzHierarchy';
+import { ALL_COLLABORATORS, CDZ_LIST, ManagerUser, SUPERVISOR_PROFILES } from '../data/cdzHierarchy';
 
 interface NavbarProps {
   activeTab: 'pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire';
@@ -81,7 +81,26 @@ export const Navbar: React.FC<NavbarProps> = ({
     if (cdz) return `CDZ : ${cdz.name}`;
     const sup = SUPERVISOR_PROFILES.find((s) => s.email.toLowerCase() === accessMode.toLowerCase());
     if (sup) return `SUP : ${sup.nom}`;
+    const collab = ALL_COLLABORATORS.find((c) => c.email.toLowerCase() === accessMode.toLowerCase());
+    if (collab) return `${collab.nom} (${collab.role})`;
     return accessMode;
+  })();
+
+  const logistiqueAndBackOffice = (() => {
+    const known = new Set<string>([
+      ...(managersList || []).map((m) => m.email.toLowerCase()),
+      ...CDZ_LIST.map((c) => c.email.toLowerCase()),
+      ...SUPERVISOR_PROFILES.map((s) => s.email.toLowerCase())
+    ]);
+    const list: Array<{ email: string; nom: string; role: string }> = [];
+    ALL_COLLABORATORS.forEach((c) => {
+      const em = c.email.toLowerCase();
+      if (!known.has(em)) {
+        known.add(em);
+        list.push({ email: em, nom: c.nom, role: c.role });
+      }
+    });
+    return list;
   })();
 
   const renderAdminScopeSelect = (id: string, className: string) => (
@@ -99,6 +118,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           </option>
         ))}
       </optgroup>
+      {logistiqueAndBackOffice.length > 0 && (
+        <optgroup label="Service Logistique & Back-Office">
+          {logistiqueAndBackOffice.map((u) => (
+            <option key={u.email} value={u.email}>
+              {u.nom} ({u.role})
+            </option>
+          ))}
+        </optgroup>
+      )}
       <optgroup label="Chefs de Zone (Voir juste leur équipe)">
         {CDZ_LIST.map((cdz) => (
           <option key={cdz.email} value={cdz.email}>

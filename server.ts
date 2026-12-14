@@ -59,6 +59,7 @@ if (!fs.existsSync(SERVER_DATA_DIR)) {
 
 const PASSWORDS_FILE = path.resolve(DATA_DIR, 'passwords.json');
 const PERMISSIONS_FILE = path.resolve(DATA_DIR, 'cdz_permissions.json');
+const REPO_PERMISSIONS_FILE = path.resolve(__dirname, 'data', 'cdz_permissions.json');
 const MANAGERS_FILE = path.resolve(DATA_DIR, 'managers.json');
 const TASKS_FILE = path.resolve(DATA_DIR, 'tasks.json');
 const CONFIG_FILE = path.resolve(DATA_DIR, 'config.json');
@@ -539,13 +540,17 @@ function getEffectiveManagers(): ManagerUser[] {
 
 function getEffectivePermissions(): Record<string, CdzPermissions> {
   if (permissionsCache === undefined) {
+    const repoPerms =
+      typeof REPO_PERMISSIONS_FILE === 'string' && PERMISSIONS_FILE !== REPO_PERMISSIONS_FILE
+        ? readJsonFile<Record<string, CdzPermissions>>(REPO_PERMISSIONS_FILE, {})
+        : {};
     const saved = readJsonFile<Record<string, CdzPermissions> | null>(PERMISSIONS_FILE, null);
-    permissionsCache = saved && typeof saved === 'object' ? saved : {};
+    const savedObj = saved && typeof saved === 'object' ? saved : {};
+    const merged: Record<string, CdzPermissions> = Object.create(null);
+    Object.assign(merged, DEFAULT_SERVER_PERMISSIONS, repoPerms, savedObj);
+    permissionsCache = merged;
   }
-  if (Object.keys(permissionsCache).length > 0) {
-    return permissionsCache;
-  }
-  return DEFAULT_SERVER_PERMISSIONS;
+  return permissionsCache;
 }
 
 function getCachedPasswords(): Record<string, string> {
@@ -573,6 +578,9 @@ async function bumpUserTokenVersion(emailLower: string): Promise<number> {
     saved[emailLower] = next;
     writeJsonFileAtomic(TOKEN_VERSIONS_FILE, saved);
     tokenVersionsCache = { ...saved };
+    if (typeof scheduleRemoteAuthSync === 'function') {
+      scheduleRemoteAuthSync();
+    }
     return next;
   });
 }
@@ -2189,8 +2197,9 @@ app.post('/api/auth/set-password', authStrictLimiter, requireAuth, async (req: A
           };
           writeJsonFileAtomic(PERMISSIONS_FILE, currentPerms);
         }
-        permissionsCache = currentPerms;
+        permissionsCache = undefined;
       });
+      scheduleRemoteAuthSync();
     }
     if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
       return res.status(400).json({ success: false, error: 'Le mot de passe doit contenir au moins 6 caractères' });
@@ -2217,6 +2226,7 @@ app.post('/api/auth/set-password', authStrictLimiter, requireAuth, async (req: A
     });
 
     await bumpUserTokenVersion(targetEmail);
+    scheduleRemoteAuthSync();
     if (targetEmail === req.authUser!.email) {
       setSessionCookie(req, res, targetEmail);
     }
@@ -2251,6 +2261,7 @@ app.post('/api/auth/reset-password', authStrictLimiter, requireAuth, requireAdmi
     });
 
     await bumpUserTokenVersion(targetEmail);
+    scheduleRemoteAuthSync();
     return res.json({ success: true, email: targetEmail });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur réinitialisation mot de passe';
@@ -2260,8 +2271,7 @@ app.post('/api/auth/reset-password', authStrictLimiter, requireAuth, requireAdmi
 
 // CDZ Permissions (Admin uniquement — les collaborateurs utilisent /api/auth/me)
 app.get('/api/auth/cdz-permissions', requireAuth, requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
-  const saved = readJsonFile<Record<string, any> | null>(PERMISSIONS_FILE, null);
-  return res.json({ permissions: saved });
+  return res.json({ permissions: getEffectivePermissions() });
 });
 
 app.post('/api/auth/cdz-permissions', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
@@ -2272,8 +2282,9 @@ app.post('/api/auth/cdz-permissions', requireAuth, requireAdmin, async (req: Aut
     }
     await withFileLock(PERMISSIONS_FILE, () => {
       writeJsonFileAtomic(PERMISSIONS_FILE, permissions);
-      permissionsCache = { ...permissions };
+      permissionsCache = undefined;
     });
+    scheduleRemoteAuthSync();
     return res.json({ success: true });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur sauvegarde permissions';
@@ -2301,9 +2312,259 @@ app.post('/api/auth/managers', requireAuth, requireAdmin, async (req: Authentica
       writeJsonFileAtomic(MANAGERS_FILE, managers);
       managersCache = [...managers];
     });
+    scheduleRemoteAuthSync();
     return res.json({ success: true });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur sauvegarde managers';
+    return res.status(500).json({ success: false, error: msg });
+  }
+});
+
+// Persistance & Sauvegarde/Restauration des accès et codes personnalisés (Admin uniquement)
+type AuthPersistenceMode = 'upstash' | 'gist' | 'disk' | 'ephemeral';
+let lastRemoteSyncAt: string | null = null;
+let lastRemoteSyncError: string | null = null;
+let remoteSyncChain: Promise<void> = Promise.resolve();
+
+function buildAuthBackupPayload() {
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    passwords: readJsonFile<Record<string, string>>(PASSWORDS_FILE, {}),
+    permissions: readJsonFile<Record<string, CdzPermissions>>(PERMISSIONS_FILE, {}),
+    managers: readJsonFile<ManagerUser[] | null>(MANAGERS_FILE, null),
+    tokenVersions: readJsonFile<Record<string, number>>(TOKEN_VERSIONS_FILE, {}),
+    config: readJsonFile<Record<string, unknown>>(CONFIG_FILE, {})
+  };
+}
+
+function getAuthPersistenceMode(): AuthPersistenceMode {
+  if ((process.env.UPSTASH_REDIS_REST_URL || '').trim() && (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim()) {
+    return 'upstash';
+  }
+  if ((process.env.AUTH_PERSIST_GIST_ID || '').trim() && ((process.env.AUTH_PERSIST_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '').trim())) {
+    return 'gist';
+  }
+  const defaultLocalDir = path.resolve(__dirname, 'data');
+  if (path.resolve(DATA_DIR) !== defaultLocalDir) {
+    return 'disk';
+  }
+  return 'ephemeral';
+}
+
+function applyAuthBackupPayload(payload: any): { restoredPasswords: number; restoredUsers: number } {
+  let restoredPasswords = 0;
+  let restoredUsers = 0;
+
+  if (payload.passwords && typeof payload.passwords === 'object' && !Array.isArray(payload.passwords)) {
+    const current = readJsonFile<Record<string, string>>(PASSWORDS_FILE, {});
+    const merged: Record<string, string> = { ...current };
+    for (const [k, v] of Object.entries(payload.passwords)) {
+      const em = String(k || '').trim().toLowerCase();
+      if (!em || em === '__proto__' || em === 'constructor' || em === 'prototype') continue;
+      if (typeof v === 'string' && v.trim()) {
+        merged[em] = v.trim();
+        restoredPasswords++;
+      }
+    }
+    writeJsonFileAtomic(PASSWORDS_FILE, merged);
+    passwordsCache = { ...merged };
+  }
+
+  if (payload.permissions && typeof payload.permissions === 'object' && !Array.isArray(payload.permissions)) {
+    const current = readJsonFile<Record<string, CdzPermissions>>(PERMISSIONS_FILE, {});
+    const merged: Record<string, CdzPermissions> = { ...current };
+    for (const [k, v] of Object.entries(payload.permissions)) {
+      const em = String(k || '').trim().toLowerCase();
+      if (!em || em === '__proto__' || em === 'constructor' || em === 'prototype') continue;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        merged[em] = v as CdzPermissions;
+        restoredUsers++;
+      }
+    }
+    writeJsonFileAtomic(PERMISSIONS_FILE, merged);
+    permissionsCache = undefined;
+  }
+
+  if (Array.isArray(payload.managers) && payload.managers.length > 0) {
+    const validManagers = payload.managers.filter(
+      (m: any) => m && typeof m === 'object' && typeof m.email === 'string' && m.email.includes('@')
+    );
+    if (validManagers.length > 0) {
+      writeJsonFileAtomic(MANAGERS_FILE, validManagers);
+      managersCache = [...validManagers];
+    }
+  }
+
+  if (payload.tokenVersions && typeof payload.tokenVersions === 'object' && !Array.isArray(payload.tokenVersions)) {
+    const current = readJsonFile<Record<string, number>>(TOKEN_VERSIONS_FILE, {});
+    const merged: Record<string, number> = { ...current };
+    for (const [k, v] of Object.entries(payload.tokenVersions)) {
+      const em = String(k || '').trim().toLowerCase();
+      if (!em || em === '__proto__' || em === 'constructor' || em === 'prototype') continue;
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        merged[em] = Math.max(merged[em] || 1, v);
+      }
+    }
+    writeJsonFileAtomic(TOKEN_VERSIONS_FILE, merged);
+    tokenVersionsCache = { ...merged };
+  }
+
+  if (payload.config && typeof payload.config === 'object' && !Array.isArray(payload.config)) {
+    const current = readJsonFile<Record<string, unknown>>(CONFIG_FILE, {});
+    writeJsonFileAtomic(CONFIG_FILE, { ...current, ...payload.config });
+  }
+
+  return { restoredPasswords, restoredUsers };
+}
+
+async function pushRemoteAuthStateNow(): Promise<void> {
+  const mode = getAuthPersistenceMode();
+  if (mode !== 'upstash' && mode !== 'gist') return;
+
+  const snapshot = JSON.stringify(buildAuthBackupPayload());
+  try {
+    if (mode === 'upstash') {
+      const baseUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+      const token = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+      const key = (process.env.AUTH_PERSIST_REDIS_KEY || 'eskiflow:auth_state:v1').trim();
+      const resp = await fetch(`${baseUrl}/set/${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'text/plain; charset=utf-8'
+        },
+        body: snapshot,
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!resp.ok) {
+        throw new Error(`Upstash HTTP ${resp.status}`);
+      }
+    } else if (mode === 'gist') {
+      const gistId = (process.env.AUTH_PERSIST_GIST_ID || '').trim();
+      const ghToken = (process.env.AUTH_PERSIST_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+      const resp = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Eskiflow-Auth-Persist'
+        },
+        body: JSON.stringify({
+          files: {
+            'eskiflow_auth_state.json': { content: snapshot }
+          }
+        }),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!resp.ok) {
+        throw new Error(`GitHub Gist HTTP ${resp.status}`);
+      }
+    }
+    lastRemoteSyncAt = new Date().toISOString();
+    lastRemoteSyncError = null;
+  } catch (err: unknown) {
+    lastRemoteSyncError = err instanceof Error ? err.message : 'Erreur synchro cloud auth';
+    console.warn('[AuthPersist] Erreur sauvegarde distante:', lastRemoteSyncError);
+  }
+}
+
+function scheduleRemoteAuthSync(): void {
+  const mode = getAuthPersistenceMode();
+  if (mode !== 'upstash' && mode !== 'gist') return;
+  remoteSyncChain = remoteSyncChain.then(() => pushRemoteAuthStateNow(), () => pushRemoteAuthStateNow());
+}
+
+async function hydrateRemoteAuthState(): Promise<void> {
+  const mode = getAuthPersistenceMode();
+  if (mode !== 'upstash' && mode !== 'gist') return;
+
+  try {
+    let rawJson = '';
+    if (mode === 'upstash') {
+      const baseUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+      const token = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+      const key = (process.env.AUTH_PERSIST_REDIS_KEY || 'eskiflow:auth_state:v1').trim();
+      const resp = await fetch(`${baseUrl}/get/${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!resp.ok) throw new Error(`Upstash HTTP ${resp.status}`);
+      const data = await resp.json() as { result?: unknown };
+      if (typeof data?.result === 'string') rawJson = data.result;
+    } else if (mode === 'gist') {
+      const gistId = (process.env.AUTH_PERSIST_GIST_ID || '').trim();
+      const ghToken = (process.env.AUTH_PERSIST_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+      const resp = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Eskiflow-Auth-Persist'
+        },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!resp.ok) throw new Error(`GitHub Gist HTTP ${resp.status}`);
+      const gist = await resp.json() as { files?: Record<string, { content?: string; truncated?: boolean; raw_url?: string }> };
+      const fileEntry = gist?.files?.['eskiflow_auth_state.json'];
+      if (fileEntry) {
+        if (fileEntry.truncated && fileEntry.raw_url) {
+          const rawResp = await fetch(fileEntry.raw_url, {
+            headers: { Authorization: `Bearer ${ghToken}` },
+            signal: AbortSignal.timeout(8000)
+          });
+          if (rawResp.ok) rawJson = await rawResp.text();
+        } else if (typeof fileEntry.content === 'string') {
+          rawJson = fileEntry.content;
+        }
+      }
+    }
+
+    if (!rawJson) return;
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || hasForbiddenKeys(parsed)) return;
+    const res = applyAuthBackupPayload(parsed);
+    lastRemoteSyncAt = new Date().toISOString();
+    lastRemoteSyncError = null;
+    console.log(`[AuthPersist] État restauré depuis ${mode} (${res.restoredPasswords} mots de passe, ${res.restoredUsers} profils)`);
+  } catch (err: unknown) {
+    lastRemoteSyncError = err instanceof Error ? err.message : 'Erreur lecture cloud auth';
+    console.warn('[AuthPersist] Impossible de restaurer depuis le cloud:', lastRemoteSyncError);
+  }
+}
+
+app.get('/api/auth/persistence-status', requireAuth, requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  const passwords = getCachedPasswords();
+  const perms = readJsonFile<Record<string, any>>(PERMISSIONS_FILE, {});
+  return res.json({
+    mode: getAuthPersistenceMode(),
+    dataDir: DATA_DIR,
+    customPasswordsCount: Object.keys(passwords).filter((k) => Boolean(passwords[k])).length,
+    savedUsersCount: Object.keys(perms).length,
+    lastRemoteSyncAt,
+    lastRemoteSyncError
+  });
+});
+
+app.get('/api/auth/backup', requireAuth, requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  return res.json(buildAuthBackupPayload());
+});
+
+app.post('/api/auth/restore', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const payload = req.body;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || hasForbiddenKeys(payload)) {
+      return res.status(400).json({ success: false, error: 'Fichier de sauvegarde invalide' });
+    }
+    const result = await withFileLock(PASSWORDS_FILE, () => applyAuthBackupPayload(payload));
+    await pushRemoteAuthStateNow();
+    return res.json({
+      success: true,
+      restoredPasswords: result.restoredPasswords,
+      restoredUsers: result.restoredUsers
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Erreur restauration sauvegarde';
     return res.status(500).json({ success: false, error: msg });
   }
 });
@@ -3105,6 +3366,25 @@ const INVENTAIRE_INT_KEYS = [
   { key: 'panneElec', candidates: ['panne_elec', 'panne_electrique'] }
 ] as const;
 
+const INVENTAIRE_SPARE_PARTS: ReadonlyArray<{
+  key: string;
+  label: string;
+  group: 'ext' | 'int';
+}> = [
+  { key: 'vitre', label: 'Vitre', group: 'ext' },
+  { key: 'cles', label: 'Clés', group: 'ext' },
+  { key: 'roues', label: 'Roues', group: 'ext' },
+  { key: 'carrosserie', label: 'Carrosserie', group: 'ext' },
+  { key: 'poignees', label: 'Poignées', group: 'ext' },
+  { key: 'cacheMoteur', label: 'Cache Moteur', group: 'ext' },
+  { key: 'afficheur', label: 'Afficheur', group: 'ext' },
+  { key: 'led', label: 'LED', group: 'ext' },
+  { key: 'compresseur', label: 'Compresseur', group: 'int' },
+  { key: 'transformateur', label: 'Transformateur', group: 'int' },
+  { key: 'cable', label: 'Câble', group: 'int' },
+  { key: 'thermostat', label: 'Thermostat', group: 'int' }
+];
+
 async function parseFrigosInventaireRows(rawData: any[][]) {
   const headers = (rawData[0] || []).map(norm);
   const colIdx = buildHeaderIndex(headers);
@@ -3200,6 +3480,19 @@ async function parseFrigosInventaireRows(rawData: any[][]) {
     else if (nbBonEtat === 0) statutFrigo = 'Ferraille';
     else statutFrigo = 'Irréparable';
 
+    const piecesRechange: Array<{ key: string; label: string; etat: 'Neuf' | 'En bon état' }> = [];
+    if (statutFrigo === 'Irréparable') {
+      for (const part of INVENTAIRE_SPARE_PARTS) {
+        const rawPart = part.group === 'ext' ? diagExterne[part.key] : diagInterne[part.key];
+        const dPart = normDiag(rawPart);
+        if (dPart === 'neuf') {
+          piecesRechange.push({ key: part.key, label: part.label, etat: 'Neuf' });
+        } else if (dPart === 'en bon etat' || dPart === 'bon etat') {
+          piecesRechange.push({ key: part.key, label: part.label, etat: 'En bon état' });
+        }
+      }
+    }
+
     const statutLow = statut.toLowerCase();
     let etatGlobal: 'Bon état' | 'À planifier' | 'Urgent' | 'Non réparable' = 'Bon état';
     if (statutLow.includes('irréparable') || statutLow.includes('irreparable') || statutLow.includes('ferraille') || nbNonReparable > 0) {
@@ -3221,6 +3514,7 @@ async function parseFrigosInventaireRows(rawData: any[][]) {
       statut,
       statutFrigo,
       critiqueOk,
+      piecesRechange,
       diagExterne,
       diagInterne,
       nbPlanifier,
@@ -4206,6 +4500,7 @@ app.post('/api/config/tasks-file-id', requireAuth, requireAdmin, async (req: Aut
       cfg.tasksFileId = cleaned;
       writeJsonFileAtomic(CONFIG_FILE, cfg);
     });
+    scheduleRemoteAuthSync();
     return res.json({ success: true, tasksFileId: cleaned });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur sauvegarde configuration';
@@ -4236,6 +4531,7 @@ async function warmStartupCaches() {
 // SERVER BOOTSTRAP (VITE IN DEV, STATIC DIST IN PROD)
 // =========================================================================
 async function startServer() {
+  await hydrateRemoteAuthState();
   const distDir = path.resolve(__dirname, 'dist');
   const distIndex = path.resolve(distDir, 'index.html');
   const isProd = !isDevEnv && (process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start' || fs.existsSync(distIndex));
@@ -4304,6 +4600,7 @@ async function startServer() {
       } else if (pendingExcelPromise) {
         await pendingExcelPromise;
       }
+      await remoteSyncChain;
     } catch {}
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();

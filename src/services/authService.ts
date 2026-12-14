@@ -248,3 +248,79 @@ export async function generateMagicToken(email: string): Promise<string | null> 
     return null;
   }
 }
+
+export interface AuthPersistenceStatus {
+  mode: 'upstash' | 'gist' | 'disk' | 'ephemeral';
+  dataDir: string;
+  customPasswordsCount: number;
+  savedUsersCount: number;
+  lastRemoteSyncAt?: string | null;
+  lastRemoteSyncError?: string | null;
+}
+
+/**
+ * Récupère l'état de persistance des codes et comptes (Admin uniquement).
+ */
+export async function fetchPersistenceStatus(): Promise<AuthPersistenceStatus | null> {
+  try {
+    const res = await fetch('/api/auth/persistence-status', {
+      cache: 'no-store',
+      credentials: 'include'
+    });
+    if (!res.ok) return null;
+    const data = await safeJson(res);
+    return data && typeof data.mode === 'string' ? (data as AuthPersistenceStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Télécharge la sauvegarde JSON des accès et hash de mots de passe (Admin uniquement).
+ */
+export async function fetchAuthBackup(): Promise<{ ok: boolean; data?: any; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/backup', {
+      cache: 'no-store',
+      credentials: 'include'
+    });
+    const data = await safeJson(res);
+    if (res.ok && data) {
+      return { ok: true, data };
+    }
+    return { ok: false, error: data?.error || `Erreur serveur (${res.status}).` };
+  } catch {
+    return { ok: false, error: 'Serveur inaccessible.' };
+  }
+}
+
+/**
+ * Restaure les accès et mots de passe depuis une sauvegarde JSON (Admin uniquement).
+ */
+export async function restoreAuthBackup(payload: unknown): Promise<{
+  ok: boolean;
+  restoredPasswords?: number;
+  restoredUsers?: number;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/auth/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(payload)
+    });
+    const data = await safeJson(res);
+    if (res.ok && data?.success) {
+      await syncPasswordsStatusFromServer();
+      return {
+        ok: true,
+        restoredPasswords: Number(data.restoredPasswords || 0),
+        restoredUsers: Number(data.restoredUsers || 0)
+      };
+    }
+    return { ok: false, error: data?.error || `Erreur serveur (${res.status}).` };
+  } catch {
+    return { ok: false, error: 'Serveur inaccessible.' };
+  }
+}

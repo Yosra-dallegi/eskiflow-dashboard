@@ -52,8 +52,11 @@ interface InventaireTabProps {
   error?: string | null;
   onRefresh: () => void;
   canExport?: boolean;
+  selectedStatutsFrigo?: string[];
+  selectedPieces?: string[];
   onQuickFilterEtat?: (val: string[]) => void;
   onQuickFilterStatutFrigo?: (val: string[]) => void;
+  onQuickFilterPieces?: (val: string[]) => void;
 }
 
 const CHART_FONT_FAMILY = "'Inter', system-ui, sans-serif";
@@ -131,8 +134,11 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
   error = null,
   onRefresh,
   canExport = true,
+  selectedStatutsFrigo = [],
+  selectedPieces = [],
   onQuickFilterEtat,
-  onQuickFilterStatutFrigo
+  onQuickFilterStatutFrigo,
+  onQuickFilterPieces
 }) => {
   const normalizedItems = useMemo(() => items.map(computeInventaireStatutFrigo), [items]);
   const [selectedItem, setSelectedItem] = useState<FrigoInventaireItem | null>(null);
@@ -244,6 +250,21 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
       return tb - ta;
     });
 
+    const sparePartSummaryMap: Record<string, { label: string; count: number; neufCount: number }> = {};
+    let totalSpareParts = 0;
+    for (const it of normalizedItems) {
+      if (it.statutFrigo !== 'Irréparable' || !Array.isArray(it.piecesRechange)) continue;
+      for (const p of it.piecesRechange) {
+        totalSpareParts++;
+        if (!sparePartSummaryMap[p.label]) {
+          sparePartSummaryMap[p.label] = { label: p.label, count: 0, neufCount: 0 };
+        }
+        sparePartSummaryMap[p.label].count++;
+        if (p.etat === 'Neuf') sparePartSummaryMap[p.label].neufCount++;
+      }
+    }
+    const sparePartsSummary = Object.values(sparePartSummaryMap).sort((a, b) => b.count - a.count);
+
     return {
       total: normalizedItems.length,
       uniqueSerialCount: uniqueSerials.size,
@@ -255,7 +276,9 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
       depotCount: depots.size,
       byDepot,
       depotKeys,
-      topDefauts
+      topDefauts,
+      sparePartsSummary,
+      totalSpareParts
     };
   }, [normalizedItems]);
 
@@ -537,13 +560,13 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
               Statut Frigo calculé (15 points de contrôle)
             </h3>
           </div>
-          {onQuickFilterStatutFrigo && (
+          {onQuickFilterStatutFrigo && selectedStatutsFrigo.length > 0 && (
             <button
               type="button"
               onClick={() => onQuickFilterStatutFrigo([])}
               className="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer"
             >
-              Tout afficher
+              Réinitialiser filtre statut ({selectedStatutsFrigo.length})
             </button>
           )}
         </div>
@@ -554,26 +577,97 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
             { key: 'À réparer', label: 'À réparer', desc: 'Critique OK', count: metrics.statutCounts['À réparer'], cls: 'border-amber-200 bg-amber-50/60 text-amber-800' },
             { key: 'Irréparable', label: 'Irréparable', desc: 'Critique KO & >0 Bon', count: metrics.statutCounts['Irréparable'], cls: 'border-rose-200 bg-rose-50/60 text-rose-800' },
             { key: 'Ferraille', label: 'Ferraille', desc: '0 Bon ou 15 NR', count: metrics.statutCounts['Ferraille'], cls: 'border-slate-300 bg-slate-100 text-slate-800' }
-          ] as Array<{ key: StatutFrigoInventaire; label: string; desc: string; count: number; cls: string }>).map((st) => (
-            <button
-              key={st.key}
-              type="button"
-              onClick={onQuickFilterStatutFrigo ? () => onQuickFilterStatutFrigo([st.key]) : undefined}
-              disabled={!onQuickFilterStatutFrigo}
-              className={`text-left rounded-xl border p-2.5 transition ${st.cls} ${
-                onQuickFilterStatutFrigo ? 'hover:shadow-xs cursor-pointer' : 'cursor-default'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-bold">{st.label}</span>
-                <span className="text-[11px] font-semibold tabular-nums">{pct(st.count, metrics.total)}%</span>
-              </div>
-              <div className="text-lg font-extrabold tabular-nums mt-0.5">{fmt(st.count)}</div>
-              <div className="text-[10px] opacity-80 truncate">{st.desc}</div>
-            </button>
-          ))}
+          ] as Array<{ key: StatutFrigoInventaire; label: string; desc: string; count: number; cls: string }>).map((st) => {
+            const isSelected = selectedStatutsFrigo.includes(st.key);
+            return (
+              <button
+                key={st.key}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={onQuickFilterStatutFrigo ? () => {
+                  const next = isSelected
+                    ? selectedStatutsFrigo.filter((x) => x !== st.key)
+                    : [st.key];
+                  onQuickFilterStatutFrigo(next);
+                } : undefined}
+                disabled={!onQuickFilterStatutFrigo}
+                className={`text-left rounded-xl border p-2.5 transition ${st.cls} ${
+                  isSelected ? 'ring-2 ring-indigo-600 shadow-xs' : ''
+                } ${onQuickFilterStatutFrigo ? 'hover:shadow-xs cursor-pointer' : 'cursor-default'}`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-bold">{st.label}</span>
+                  <span className="text-[11px] font-semibold tabular-nums">{pct(st.count, metrics.total)}%</span>
+                </div>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5">{fmt(st.count)}</div>
+                <div className="text-[10px] opacity-80 truncate">{st.desc}</div>
+              </button>
+            );
+          })}
         </div>
       </div>
+
+      {/* Pièces de rechange disponibles sur les frigos Irréparables */}
+      {metrics.statutCounts['Irréparable'] > 0 && (
+        <div className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-3.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-700 text-white text-[10px] font-bold">
+                <Wrench className="w-3 h-3" />
+                PIÈCES DE RECHANGE DISPONIBLES
+              </span>
+              <span className="text-xs font-semibold text-emerald-950">
+                {fmt(metrics.totalSpareParts)} pièce{metrics.totalSpareParts > 1 ? 's' : ''} récupérable{metrics.totalSpareParts > 1 ? 's' : ''} sur{' '}
+                {fmt(metrics.statutCounts['Irréparable'])} frigo{metrics.statutCounts['Irréparable'] > 1 ? 's' : ''} irréparable{metrics.statutCounts['Irréparable'] > 1 ? 's' : ''}
+              </span>
+            </div>
+            {onQuickFilterPieces && selectedPieces.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onQuickFilterPieces([])}
+                className="text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+              >
+                Tout afficher
+              </button>
+            )}
+          </div>
+          {metrics.sparePartsSummary.length === 0 ? (
+            <p className="text-xs text-emerald-800">Aucune pièce physique exploitable recensée sur ces frigos.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {metrics.sparePartsSummary.map((sp) => {
+                const active = selectedPieces.includes(sp.label);
+                return (
+                  <button
+                    key={sp.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={onQuickFilterPieces ? () => {
+                      const next = active
+                        ? selectedPieces.filter((x) => x !== sp.label)
+                        : [...selectedPieces, sp.label];
+                      onQuickFilterPieces(next);
+                    } : undefined}
+                    disabled={!onQuickFilterPieces}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                      active
+                        ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                        : 'bg-white text-emerald-900 border-emerald-200 hover:border-emerald-400'
+                    } ${onQuickFilterPieces ? 'cursor-pointer' : 'cursor-default'}`}
+                  >
+                    <span>{sp.label}</span>
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                      active ? 'bg-emerald-900 text-emerald-100' : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      ×{fmt(sp.count)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -652,6 +746,7 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                   <th className="py-2.5 px-3">N° Série</th>
                   <th className="py-2.5 px-3">Habillage</th>
                   <th className="py-2.5 px-3">Statut Frigo</th>
+                  <th className="py-2.5 px-3">Pièces dispo (Irréparable)</th>
                   <th className="py-2.5 px-3">Nb Bon</th>
                   <th className="py-2.5 px-3">État Global</th>
                   <th className="py-2.5 px-3">Contrôleur</th>
@@ -676,6 +771,34 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                         <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${statutFrigoBadgeClass(it.statutFrigo)}`}>
                           {it.statutFrigo || '—'}
                         </span>
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[230px]">
+                        {it.statutFrigo === 'Irréparable' ? (
+                          it.piecesRechange && it.piecesRechange.length > 0 ? (
+                            <div
+                              className="flex flex-wrap gap-1 items-center"
+                              title={it.piecesRechange.map((p) => (p.etat === 'Neuf' ? `${p.label} (Neuf)` : p.label)).join(', ')}
+                            >
+                              {it.piecesRechange.slice(0, 3).map((p) => (
+                                <span
+                                  key={p.key}
+                                  className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold whitespace-nowrap"
+                                >
+                                  {p.label}
+                                </span>
+                              ))}
+                              {it.piecesRechange.length > 3 && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-bold">
+                                  +{it.piecesRechange.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Aucune</span>
+                          )
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 tabular-nums font-semibold text-slate-700">
                         {it.nbBonEtat}/15
@@ -729,6 +852,28 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                       {it.statutFrigo || it.etatGlobal}
                     </span>
                   </div>
+
+                  {it.statutFrigo === 'Irréparable' && (
+                    <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-2">
+                      <div className="text-[10px] font-bold uppercase text-emerald-800 mb-1">
+                        Pièces dispo ({it.piecesRechange?.length || 0})
+                      </div>
+                      {it.piecesRechange && it.piecesRechange.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {it.piecesRechange.map((p) => (
+                            <span
+                              key={p.key}
+                              className="px-1.5 py-0.5 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] font-semibold"
+                            >
+                              {p.label}{p.etat === 'Neuf' ? ' (Neuf)' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-emerald-700">Aucune pièce récupérable</span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
                     <span className="truncate">
@@ -883,6 +1028,37 @@ export const InventaireTab: React.FC<InventaireTabProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Pièces de rechange disponibles si le frigo est Irréparable */}
+              {selectedItem.statutFrigo === 'Irréparable' && (
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h4 className="font-bold text-emerald-950 uppercase text-[11px] tracking-wider flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5 text-emerald-700" />
+                      Pièces de rechange disponibles ({selectedItem.piecesRechange?.length || 0} / 12 composants)
+                    </h4>
+                  </div>
+                  {selectedItem.piecesRechange && selectedItem.piecesRechange.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedItem.piecesRechange.map((p) => (
+                        <span
+                          key={p.key}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                            p.etat === 'Neuf'
+                              ? 'bg-blue-50 text-blue-800 border-blue-200'
+                              : 'bg-white text-emerald-800 border-emerald-200'
+                          }`}
+                        >
+                          <span>{p.label}</span>
+                          <span className="text-[10px] opacity-80">({p.etat})</span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-emerald-800">Aucune pièce physique en bon état ou neuve disponible sur ce frigo.</p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <h4 className="font-bold text-slate-900 uppercase text-[11px] tracking-wider mb-2.5">

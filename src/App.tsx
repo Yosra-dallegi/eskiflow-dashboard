@@ -21,7 +21,7 @@ import {
   loginWithToken,
   logoutSession
 } from './services/authService';
-import { normalizeFrigo, filterFrigos, computeInventaireStatutFrigo } from './utils/helpers';
+import { normalizeFrigo, filterFrigos, computeInventaireStatutFrigo, INVENTAIRE_SPARE_PART_LABELS } from './utils/helpers';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { AccessDeniedScreen } from './components/AccessDeniedScreen';
@@ -259,6 +259,7 @@ export default function App() {
   const [iStatutsFrigo, setIStatutsFrigo] = useState<string[]>([]);
   const [iStatuts, setIStatuts] = useState<string[]>([]);
   const [iUsers, setIUsers] = useState<string[]>([]);
+  const [iPieces, setIPieces] = useState<string[]>([]);
 
   const deferredSearch = useDeferredValue(filterSearch);
   const deferredZSerial = useDeferredValue(zSerial);
@@ -1181,10 +1182,14 @@ export default function App() {
     ).sort((a, b) => a.localeCompare(b, 'fr'));
   }, [inventaireData.items]);
 
+  const uniqueInvPieces = useMemo(() => INVENTAIRE_SPARE_PART_LABELS.map((p) => p.label), []);
+
   const filteredInventaireItems = useMemo(() => {
     const q = deferredISearch.trim().toLowerCase();
     return (inventaireData.items || []).filter((rawItem) => {
-      const item = rawItem.statutFrigo ? rawItem : computeInventaireStatutFrigo(rawItem);
+      const item = rawItem.statutFrigo && Array.isArray(rawItem.piecesRechange)
+        ? rawItem
+        : computeInventaireStatutFrigo(rawItem);
       if (iDateFrom && !(item.date && item.date >= iDateFrom)) return false;
       if (iDateTo && !(item.date && item.date <= iDateTo)) return false;
       if (iDepots.length > 0 && !iDepots.includes(String(item.depot || '').trim())) return false;
@@ -1193,6 +1198,11 @@ export default function App() {
       if (iHabillages.length > 0 && !iHabillages.includes(String(item.habillage || '').trim())) return false;
       if (iStatuts.length > 0 && !iStatuts.includes(String(item.statut || '').trim() || 'Non défini')) return false;
       if (iUsers.length > 0 && !iUsers.includes(String(item.utilisateur || '').trim())) return false;
+      if (iPieces.length > 0) {
+        if (item.statutFrigo !== 'Irréparable') return false;
+        const labels = (item.piecesRechange || []).map((p) => p.label);
+        if (!iPieces.some((wanted) => labels.includes(wanted))) return false;
+      }
 
       if (
         q &&
@@ -1215,7 +1225,8 @@ export default function App() {
     iStatutsFrigo,
     iHabillages,
     iStatuts,
-    iUsers
+    iUsers,
+    iPieces
   ]);
 
   // Reset Filters Handlers
@@ -1274,6 +1285,7 @@ export default function App() {
     setIStatutsFrigo([]);
     setIStatuts([]);
     setIUsers([]);
+    setIPieces([]);
   };
 
   // Filtered Tasks (recherche différée pour garder la saisie fluide)
@@ -1361,7 +1373,7 @@ export default function App() {
       if (iSearch) count++;
       if (iDateFrom) count++;
       if (iDateTo) count++;
-      count += iDepots.length + iEtats.length + iStatutsFrigo.length + iHabillages.length + iStatuts.length + iUsers.length;
+      count += iDepots.length + iEtats.length + iStatutsFrigo.length + iHabillages.length + iStatuts.length + iUsers.length + iPieces.length;
     }
     return count;
   }, [
@@ -1369,7 +1381,7 @@ export default function App() {
     filterFrom, filterTo, filterCaMin, filterCaMax, filterSearch,
     zSerial, zStatuts, zAnnees, zContrats, zReps, zSups, zChefs, zRisques, zActions,
     vDateFrom, vDateTo, vSearch, vChefs, vCdrs, vReps, vStatutsClient, vClasses, vConformites, vVisiteurs,
-    iSearch, iDateFrom, iDateTo, iDepots, iEtats, iStatutsFrigo, iHabillages, iStatuts, iUsers
+    iSearch, iDateFrom, iDateTo, iDepots, iEtats, iStatutsFrigo, iHabillages, iStatuts, iUsers, iPieces
   ]);
 
   const handleConsultTask = (task: TaskItem) => {
@@ -1654,6 +1666,9 @@ export default function App() {
     iUsers,
     setIUsers,
     uniqueInvUsers,
+    iPieces,
+    setIPieces,
+    uniqueInvPieces,
     onResetInventaire: handleResetInventaire
   };
 
@@ -1860,8 +1875,11 @@ export default function App() {
                     error={inventaireError}
                     onRefresh={() => syncInventaireFromServer(true)}
                     canExport={canExport}
+                    selectedStatutsFrigo={iStatutsFrigo}
+                    selectedPieces={iPieces}
                     onQuickFilterEtat={setIEtats}
                     onQuickFilterStatutFrigo={setIStatutsFrigo}
+                    onQuickFilterPieces={setIPieces}
                   />
                 </ErrorBoundary>
               )}

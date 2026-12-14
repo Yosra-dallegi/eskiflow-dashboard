@@ -237,6 +237,12 @@ export interface FrigoInventaireDiagInterne {
 
 export type StatutFrigoInventaire = 'Neuf' | 'Disponible' | 'À réparer' | 'Irréparable' | 'Ferraille';
 
+export interface PieceRechangeDispo {
+  key: string;
+  label: string;
+  etat: 'Neuf' | 'En bon état';
+}
+
 export interface FrigoInventaireItem {
   id: string;
   date: string;
@@ -249,6 +255,7 @@ export interface FrigoInventaireItem {
   statut: string;
   statutFrigo?: StatutFrigoInventaire;
   critiqueOk?: boolean;
+  piecesRechange?: PieceRechangeDispo[];
   diagExterne: FrigoInventaireDiagExterne;
   diagInterne: FrigoInventaireDiagInterne;
   nbPlanifier: number;
