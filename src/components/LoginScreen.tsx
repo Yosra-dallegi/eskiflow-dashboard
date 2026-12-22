@@ -8,13 +8,15 @@ interface LoginScreenProps {
   initialEmail?: string;
   initialError?: string | null;
   googleEnabled?: boolean;
+  passwordEnabled?: boolean;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLoginSuccess,
   initialEmail = '',
   initialError = null,
-  googleEnabled = false
+  googleEnabled = false,
+  passwordEnabled = true
 }) => {
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
@@ -27,8 +29,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   useEffect(() => {
     if (!googleEnabled) {
       setShowPasswordFallback(true);
+    } else if (!passwordEnabled) {
+      setShowPasswordFallback(false);
     }
-  }, [googleEnabled]);
+  }, [googleEnabled, passwordEnabled]);
 
   useEffect(() => {
     if (initialEmail) {
@@ -133,22 +137,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 )}
               </button>
 
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-slate-200" />
-                <button
-                  type="button"
-                  onClick={() => setShowPasswordFallback((prev) => !prev)}
-                  className="px-3 text-[11px] font-medium text-slate-400 hover:text-slate-600 inline-flex items-center gap-1 transition cursor-pointer"
-                >
-                  <span>Connexion par mot de passe</span>
-                  {showPasswordFallback ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                </button>
-                <div className="flex-grow border-t border-slate-200" />
-              </div>
+              {passwordEnabled && (
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-slate-200" />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswordFallback((prev) => !prev)}
+                    className="px-3 text-[11px] font-medium text-slate-400 hover:text-slate-600 inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <span>Connexion par mot de passe</span>
+                    {showPasswordFallback ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                  <div className="flex-grow border-t border-slate-200" />
+                </div>
+              )}
             </div>
           )}
 
-          {(!googleEnabled || showPasswordFallback) && (
+          {(!googleEnabled || (passwordEnabled && showPasswordFallback)) && (
             <form onSubmit={handleSubmit} className={`space-y-4 ${googleEnabled ? 'mt-3' : 'mt-4'}`}>
               {/* Email */}
               <div>

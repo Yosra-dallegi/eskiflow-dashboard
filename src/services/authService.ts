@@ -16,6 +16,7 @@ export interface AuthResult {
 export interface AuthState {
   user: AuthUser | null;
   googleOAuthEnabled: boolean;
+  passwordLoginEnabled: boolean;
 }
 
 const customEmailsCache = new Set<string>();
@@ -108,14 +109,15 @@ export async function fetchAuthState(): Promise<AuthState> {
         ? AbortSignal.timeout(8000)
         : undefined
     });
-    if (!res.ok) return { user: null, googleOAuthEnabled: false };
+    if (!res.ok) return { user: null, googleOAuthEnabled: false, passwordLoginEnabled: true };
     const data = await safeJson(res);
     return {
       user: data?.authenticated && data?.user ? (data.user as AuthUser) : null,
-      googleOAuthEnabled: Boolean(data?.googleOAuthEnabled)
+      googleOAuthEnabled: Boolean(data?.googleOAuthEnabled),
+      passwordLoginEnabled: data?.passwordLoginEnabled !== false
     };
   } catch {
-    return { user: null, googleOAuthEnabled: false };
+    return { user: null, googleOAuthEnabled: false, passwordLoginEnabled: true };
   }
 }
 

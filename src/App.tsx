@@ -142,6 +142,7 @@ export default function App() {
   // Authentification serveur (cookie HttpOnly + jeton signé ?token=...)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState<boolean>(false);
+  const [passwordLoginEnabled, setPasswordLoginEnabled] = useState<boolean>(true);
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(true);
   const [initialLoginEmail, setInitialLoginEmail] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -381,6 +382,7 @@ export default function App() {
         const authState = await fetchAuthState();
         if (!cancelled) {
           setGoogleOAuthEnabled(authState.googleOAuthEnabled);
+          setPasswordLoginEnabled(authState.passwordLoginEnabled);
           if (authState.user) {
             applyAuthenticatedUser(authState.user);
           }
@@ -1612,6 +1614,7 @@ export default function App() {
         initialEmail={initialLoginEmail}
         initialError={authError}
         googleEnabled={googleOAuthEnabled}
+        passwordEnabled={passwordLoginEnabled}
       />
     );
   }

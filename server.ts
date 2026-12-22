@@ -51,11 +51,15 @@ function isValidDriveId(value: unknown): value is string {
 // =========================================================================
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const SERVER_DATA_DIR = path.resolve(__dirname, 'server_data');
+const DRIVE_CACHE_DIR = path.resolve(DATA_DIR, 'drive_cache');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 if (!fs.existsSync(SERVER_DATA_DIR)) {
   fs.mkdirSync(SERVER_DATA_DIR, { recursive: true });
+}
+if (!fs.existsSync(DRIVE_CACHE_DIR)) {
+  fs.mkdirSync(DRIVE_CACHE_DIR, { recursive: true });
 }
 
 const PASSWORDS_FILE = path.resolve(DATA_DIR, 'passwords.json');
@@ -70,14 +74,29 @@ const USED_NONCES_FILE = path.resolve(DATA_DIR, 'used_magic_nonces.json');
 const SESSION_SECRET_FILE = path.resolve(DATA_DIR, 'session_secret.txt');
 const SYNC_EXCEL_FILE = path.resolve(DATA_DIR, 'journal_synchro_eskiflow.xlsx');
 
-const CLIENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'clients_base_cache.xlsx');
-const TASKS_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'eskiflow_taches.csv');
-const FRIGOS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_cache.xlsx');
-const FRIGOS_MOUVEMENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_mouvements_cache.xlsx');
-const FRIGOS_INVENTAIRE_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_inventaire_cache.xlsx');
-const FRIGOS_INVENTAIRE_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'frigos_inventaire_cache.csv');
-const VISITES_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'visites_cache.csv');
+const CLIENTS_CACHE_XLSX = path.resolve(DRIVE_CACHE_DIR, 'clients_base_cache.xlsx');
+const TASKS_CACHE_CSV = path.resolve(DRIVE_CACHE_DIR, 'eskiflow_taches.csv');
+const FRIGOS_CACHE_XLSX = path.resolve(DRIVE_CACHE_DIR, 'frigos_cache.xlsx');
+const FRIGOS_MOUVEMENTS_CACHE_XLSX = path.resolve(DRIVE_CACHE_DIR, 'frigos_mouvements_cache.xlsx');
+const FRIGOS_INVENTAIRE_CACHE_XLSX = path.resolve(DRIVE_CACHE_DIR, 'frigos_inventaire_cache.xlsx');
+const FRIGOS_INVENTAIRE_CACHE_CSV = path.resolve(DRIVE_CACHE_DIR, 'frigos_inventaire_cache.csv');
+const VISITES_CACHE_CSV = path.resolve(DRIVE_CACHE_DIR, 'visites_cache.csv');
 const VISITES_SAMPLE_XLSX = path.resolve(SERVER_DATA_DIR, 'visite_client_sample.xlsx');
+
+function readDriveCacheFile(primaryPath: string): Buffer | null {
+  if (fs.existsSync(primaryPath)) {
+    try {
+      return fs.readFileSync(primaryPath);
+    } catch {}
+  }
+  const seedPath = path.resolve(SERVER_DATA_DIR, path.basename(primaryPath));
+  if (seedPath !== primaryPath && fs.existsSync(seedPath)) {
+    try {
+      return fs.readFileSync(seedPath);
+    } catch {}
+  }
+  return null;
+}
 
 // =========================================================================
 // ATOMIC FILE I/O & PER-FILE ASYNC MUTEX QUEUE
@@ -1105,12 +1124,27 @@ interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
 }
 
+let lastUserActivityAt = Date.now();
+
+function touchUserActivity(): void {
+  lastUserActivityAt = Date.now();
+}
+
+function isMemoryPressureHigh(): boolean {
+  try {
+    return process.memoryUsage().heapUsed > 230 * 1024 * 1024;
+  } catch {
+    return false;
+  }
+}
+
 function getAuthenticatedUserFromRequest(req: Request): AuthUser | null {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[SESSION_COOKIE_NAME];
   if (!rawToken) return null;
   const verified = verifySessionTokenWithMeta(rawToken);
   if (!verified || !isKnownUser(verified.email)) return null;
+  touchUserActivity();
   return buildAuthUser(verified.email, verified.authMethod);
 }
 
@@ -1818,8 +1852,9 @@ function withXlsxParseLock<T>(fn: () => Promise<T> | T): Promise<T> {
   return next;
 }
 
-const CLIENTS_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
-const SYNC_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+const CLIENTS_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+const SYNC_CACHE_TTL = 4 * 60 * 1000; // 4 minutes (hit direct sans requête Drive)
+const SYNC_CACHE_STALE_TTL = 45 * 60 * 1000; // 45 minutes (Stale-While-Revalidate instantané)
 const MAX_SYNC_CACHE_ENTRIES = 6;
 
 function sendJsonCompressed(_req: Request, res: Response, payload: unknown): void {
@@ -1904,7 +1939,7 @@ const cacheSweepTimer = setInterval(() => {
     }
   }
   for (const [k, v] of syncResponseCache.entries()) {
-    if (!v.isDiskWarm && now - v.loadedAt > SYNC_CACHE_TTL) {
+    if (!v.isDiskWarm && now - v.loadedAt > SYNC_CACHE_STALE_TTL) {
       syncResponseCache.delete(k);
     }
   }
@@ -1960,11 +1995,12 @@ async function loadClientsIndex(clientsFileId: string, forceRefresh = false, dis
       }
     }
 
-    if (!clientBuffer && fs.existsSync(CLIENTS_CACHE_XLSX)) {
-      try {
-        clientBuffer = fs.readFileSync(CLIENTS_CACHE_XLSX);
+    if (!clientBuffer) {
+      const cachedBuf = readDriveCacheFile(CLIENTS_CACHE_XLSX);
+      if (cachedBuf) {
+        clientBuffer = cachedBuf;
         sourceUsed = 'Cache local Base Clients (repli)';
-      } catch {}
+      }
     }
 
     if (clientBuffer) {
@@ -2109,7 +2145,8 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
   if (!forceRefresh) {
     const cached = syncResponseCache.get(cacheKey);
     if (cached) {
-      if (!cached.isDiskWarm && Date.now() - cached.loadedAt < SYNC_CACHE_TTL) {
+      const age = Date.now() - cached.loadedAt;
+      if (!cached.isDiskWarm && age < SYNC_CACHE_TTL) {
         if (earlyNotModified) {
           const etag = buildScopedEtag(cached.contentHash, earlyNotModified.authUser, 'live');
           if (isIfNoneMatchHit(earlyNotModified.req, etag)) {
@@ -2123,10 +2160,21 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
         const payload = getSyncCachePayload<T>(cached);
         return { ...payload, _cacheMeta: { contentHash: cached.contentHash, isDiskWarm: false } };
       }
-      if (cached.isDiskWarm) {
+      if (cached.isDiskWarm || age < SYNC_CACHE_STALE_TTL) {
         const started = triggerLiveRefresh();
+        const etagScope = cached.isDiskWarm ? 'warm' : 'live';
+        if (earlyNotModified) {
+          const etag = buildScopedEtag(cached.contentHash, earlyNotModified.authUser, etagScope);
+          if (isIfNoneMatchHit(earlyNotModified.req, etag)) {
+            earlyNotModified.res.setHeader('Cache-Control', 'private, no-cache');
+            earlyNotModified.res.setHeader('Vary', 'Cookie');
+            earlyNotModified.res.setHeader('ETag', etag);
+            earlyNotModified.res.status(304).end();
+            return { _responded304: true } as any;
+          }
+        }
         const payload = getSyncCachePayload<T>(cached);
-        return { ...payload, backgroundRefreshing: started, _cacheMeta: { contentHash: cached.contentHash, isDiskWarm: true } };
+        return { ...payload, backgroundRefreshing: started, _cacheMeta: { contentHash: cached.contentHash, isDiskWarm: Boolean(cached.isDiskWarm) } };
       }
       syncResponseCache.delete(cacheKey);
     }
@@ -2209,6 +2257,12 @@ function recordEmailLoginFailure(emailLower: string): void {
 }
 
 app.post('/api/auth/login', authStrictLimiter, async (req: Request, res: Response) => {
+  if (!isPasswordLoginAllowed()) {
+    return res.status(403).json({
+      success: false,
+      error: 'La connexion par mot de passe est désactivée. Connectez-vous avec votre compte Google (@vilavi.tn).'
+    });
+  }
   try {
     const { email, password } = req.body || {};
     const emailLower = String(email || '').trim().toLowerCase();
@@ -2275,6 +2329,10 @@ const APP_URL_CONFIGURED = (process.env.APP_URL || '').trim().replace(/\/+$/, ''
 
 function isGoogleOAuthConfigured(): boolean {
   return Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
+}
+
+function isPasswordLoginAllowed(): boolean {
+  return !isGoogleOAuthConfigured() || process.env.ALLOW_PASSWORD_LOGIN === 'true';
 }
 
 function getGoogleRedirectUri(req: Request): string {
@@ -2401,11 +2459,12 @@ app.get('/api/auth/google/callback', authStrictLimiter, async (req: Request, res
 
 app.get('/api/auth/me', (req: Request, res: Response) => {
   const googleOAuthEnabled = isGoogleOAuthConfigured();
+  const passwordLoginEnabled = isPasswordLoginAllowed();
   const user = getAuthenticatedUserFromRequest(req);
   if (!user) {
-    return res.json({ authenticated: false, user: null, googleOAuthEnabled });
+    return res.json({ authenticated: false, user: null, googleOAuthEnabled, passwordLoginEnabled });
   }
-  return res.json({ authenticated: true, user, googleOAuthEnabled });
+  return res.json({ authenticated: true, user, googleOAuthEnabled, passwordLoginEnabled });
 });
 
 app.post('/api/auth/magic-token', authStrictLimiter, requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
@@ -2997,13 +3056,15 @@ async function loadVisitesPayload(clientsFileId: string, forceRefresh: boolean, 
       }
     }
 
-    if (rawVisiteData.length < 2 && fs.existsSync(VISITES_CACHE_CSV)) {
+    if (rawVisiteData.length < 2) {
       try {
-        const cachedCsv = fs.readFileSync(VISITES_CACHE_CSV, 'utf-8');
-        const parsed = parseCsvMatrix(cachedCsv);
-        if (parsed.length >= 2) {
-          rawVisiteData = parsed;
-          visiteSourceUsed = 'Cache local Visites Clients';
+        const cachedBuf = readDriveCacheFile(VISITES_CACHE_CSV);
+        if (cachedBuf) {
+          const parsed = parseCsvMatrix(cachedBuf.toString('utf-8'));
+          if (parsed.length >= 2) {
+            rawVisiteData = parsed;
+            visiteSourceUsed = 'Cache local Visites Clients';
+          }
         }
       } catch {}
     }
@@ -3267,13 +3328,16 @@ async function loadOverviewPayload(tasksFileId: string, clientsFileId: string, f
     }
   }
 
-  // Repli sur cache disque local (server_data/eskiflow_taches.csv)
-  if (rawTaskData.length < 2 && fs.existsSync(TASKS_CACHE_CSV)) {
+  // Repli sur cache disque local (DRIVE_CACHE_DIR puis server_data/)
+  if (rawTaskData.length < 2) {
     try {
-      const parsed = parseCsvMatrix(fs.readFileSync(TASKS_CACHE_CSV, 'utf-8'));
-      if (parsed.length >= 2) {
-        rawTaskData = parsed;
-        taskSourceUsed = `Cache local (${path.basename(TASKS_CACHE_CSV)})`;
+      const cachedBuf = readDriveCacheFile(TASKS_CACHE_CSV);
+      if (cachedBuf) {
+        const parsed = parseCsvMatrix(cachedBuf.toString('utf-8'));
+        if (parsed.length >= 2) {
+          rawTaskData = parsed;
+          taskSourceUsed = `Cache local (${path.basename(TASKS_CACHE_CSV)})`;
+        }
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -3560,8 +3624,8 @@ async function loadFrigosMouvementsPayload(
     }
   }
 
-  if (!buffer && fs.existsSync(FRIGOS_MOUVEMENTS_CACHE_XLSX)) {
-    buffer = fs.readFileSync(FRIGOS_MOUVEMENTS_CACHE_XLSX);
+  if (!buffer) {
+    buffer = readDriveCacheFile(FRIGOS_MOUVEMENTS_CACHE_XLSX);
   }
 
   if (!buffer) {
@@ -3833,12 +3897,18 @@ async function loadFrigosInventairePayload(fileId: string, sheetParam: string, d
     }
   }
 
-  if (!buffer && fs.existsSync(FRIGOS_INVENTAIRE_CACHE_CSV)) {
-    buffer = fs.readFileSync(FRIGOS_INVENTAIRE_CACHE_CSV);
-    isCsvSource = true;
-  } else if (!buffer && fs.existsSync(FRIGOS_INVENTAIRE_CACHE_XLSX)) {
-    buffer = fs.readFileSync(FRIGOS_INVENTAIRE_CACHE_XLSX);
-    isCsvSource = false;
+  if (!buffer) {
+    const csvBuf = readDriveCacheFile(FRIGOS_INVENTAIRE_CACHE_CSV);
+    if (csvBuf) {
+      buffer = csvBuf;
+      isCsvSource = true;
+    } else {
+      const xlsxBuf = readDriveCacheFile(FRIGOS_INVENTAIRE_CACHE_XLSX);
+      if (xlsxBuf) {
+        buffer = xlsxBuf;
+        isCsvSource = false;
+      }
+    }
   }
 
   if (!buffer) {
@@ -3929,8 +3999,8 @@ async function loadFrigosPayload(fileId: string, sheetParam: string, diskOnly: b
     }
   }
 
-  if (!buffer && fs.existsSync(FRIGOS_CACHE_XLSX)) {
-    buffer = fs.readFileSync(FRIGOS_CACHE_XLSX);
+  if (!buffer) {
+    buffer = readDriveCacheFile(FRIGOS_CACHE_XLSX);
   }
 
   if (!buffer) {
@@ -4768,20 +4838,78 @@ app.post('/api/config/tasks-file-id', requireAuth, requireAdmin, async (req: Aut
   }
 });
 
+function scheduleSequentialBackgroundTask(delayMs: number, task: () => Promise<void>): void {
+  const t = setTimeout(() => {
+    void task().catch(() => {});
+  }, delayMs);
+  t.unref();
+}
+
+async function warmDatasetByKey(cacheKey: string, liveLoader: () => Promise<any>, diskLoader?: () => Promise<any>): Promise<void> {
+  if (isMemoryPressureHigh()) return;
+  try {
+    await withSyncCache(cacheKey, false, liveLoader, diskLoader);
+  } catch (err) {
+    console.warn(`[Warmup] ${cacheKey}:`, err instanceof Error ? err.message : err);
+  }
+}
+
 async function warmStartupCaches() {
   try {
     const savedConfig = readJsonFile<Record<string, any>>(CONFIG_FILE, {});
     const clientsFileId = isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
     const tasksFileId = isValidDriveId(savedConfig.tasksFileId) ? savedConfig.tasksFileId : CONFIG_DRIVE.TASKS_FILE_ID;
 
-    // Pré-charger uniquement la vue Tâches depuis le disque au démarrage pour préserver RAM (< 512 Mo) et réactivité HTTP.
-    // Les modules Frigos et Visites sont mis en cache à la demande lors de leur ouverture.
-    await withSyncCache(
+    // Étape 1 : pré-charger immédiatement la vue Tâches depuis le disque + refresh live en arrière-plan
+    await warmDatasetByKey(
       `overview:${tasksFileId}:${clientsFileId}`,
-      false,
       () => loadOverviewPayload(tasksFileId, clientsFileId, false, false),
       () => loadOverviewPayload(tasksFileId, clientsFileId, false, true)
-    ).catch(() => {});
+    );
+
+    // Étape 2 : pré-charger séquentiellement Inventaire, Frigos puis Visites sans pic mémoire (< 512 Mo)
+    scheduleSequentialBackgroundTask(10_000, async () => {
+      await warmDatasetByKey(
+        `frigos-inventaire:${CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID}:${CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET}`,
+        () => loadFrigosInventairePayload(CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID, CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET, false),
+        () => loadFrigosInventairePayload(CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID, CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET, true)
+      );
+      scheduleSequentialBackgroundTask(12_000, async () => {
+        await warmDatasetByKey(
+          `frigos:${CONFIG_DRIVE.FRIGOS_FILE_ID}:${CONFIG_DRIVE.FRIGOS_SHEET}`,
+          () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, false),
+          () => loadFrigosPayload(CONFIG_DRIVE.FRIGOS_FILE_ID, CONFIG_DRIVE.FRIGOS_SHEET, true)
+        );
+        scheduleSequentialBackgroundTask(12_000, async () => {
+          await warmDatasetByKey(
+            `visites:${clientsFileId}`,
+            () => loadVisitesPayload(clientsFileId, false, false),
+            () => loadVisitesPayload(clientsFileId, false, true)
+          );
+        });
+      });
+    });
+
+    // Rafraîchissement doux toutes les 8 min uniquement si des utilisateurs ont été actifs récemment
+    const bgInterval = setInterval(async () => {
+      if (Date.now() - lastUserActivityAt > 25 * 60 * 1000 || isMemoryPressureHigh()) return;
+      const cfg = readJsonFile<Record<string, any>>(CONFIG_FILE, {});
+      const cId = isValidDriveId(cfg.clientsFileId) ? cfg.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
+      const tId = isValidDriveId(cfg.tasksFileId) ? cfg.tasksFileId : CONFIG_DRIVE.TASKS_FILE_ID;
+      const candidates: Array<[string, () => Promise<any>, () => Promise<any>]> = [
+        [`overview:${tId}:${cId}`, () => loadOverviewPayload(tId, cId, false, false), () => loadOverviewPayload(tId, cId, false, true)],
+        [`frigos-inventaire:${CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID}:${CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET}`, () => loadFrigosInventairePayload(CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID, CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET, false), () => loadFrigosInventairePayload(CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID, CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET, true)]
+      ];
+      for (const [key, liveFn, diskFn] of candidates) {
+        if (isMemoryPressureHigh()) break;
+        const entry = syncResponseCache.get(key);
+        if (!entry || entry.isDiskWarm || Date.now() - entry.loadedAt >= SYNC_CACHE_TTL) {
+          await warmDatasetByKey(key, liveFn, diskFn);
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      }
+    }, 8 * 60 * 1000);
+    bgInterval.unref();
   } catch (err) {
     console.warn('[Warmup] Erreur pré-chargement:', err instanceof Error ? err.message : err);
   }
