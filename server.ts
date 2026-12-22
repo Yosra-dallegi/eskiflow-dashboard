@@ -31,6 +31,7 @@ const CONFIG_DRIVE = {
   FRIGOS_MOUVEMENTS_SHEET: 'FREEZER_LIV',
   FRIGOS_INVENTAIRE_FILE_ID: '1v8PH9H7-huFoYPdh_ixuT8GGqyxKY1N1ob_S0hNI4NQ',
   FRIGOS_INVENTAIRE_SHEET: 'Inventaire FRZ',
+  FRIGOS_INVENTAIRE_GID: '0',
   CLIENTS_FILE_ID: '14g_5J2EDKs48CUGGdvHGPOhnuRhmx2mw',
   TASKS_FILE_ID: process.env.TASKS_FILE_ID || '1VwA9HBrPxmdgarXdBIHEmivx1JgYfvQ3vzpEqZYCexE',
   TASKS_GID: '2091396533',
@@ -74,6 +75,7 @@ const TASKS_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'eskiflow_taches.csv');
 const FRIGOS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_cache.xlsx');
 const FRIGOS_MOUVEMENTS_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_mouvements_cache.xlsx');
 const FRIGOS_INVENTAIRE_CACHE_XLSX = path.resolve(SERVER_DATA_DIR, 'frigos_inventaire_cache.xlsx');
+const FRIGOS_INVENTAIRE_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'frigos_inventaire_cache.csv');
 const VISITES_CACHE_CSV = path.resolve(SERVER_DATA_DIR, 'visites_cache.csv');
 const VISITES_SAMPLE_XLSX = path.resolve(SERVER_DATA_DIR, 'visite_client_sample.xlsx');
 
@@ -332,7 +334,7 @@ const SUPERVISOR_PROFILES: SupervisorProfile[] = [
     nom: 'AHMED TRABELSI',
     cdzEmail: 'mohamed.jouini@vilavi.tn',
     cdzName: 'JOUINI MOHAMED',
-    nomVariants: ['AHMED TRABELSI', 'TRABELSI AHMED', 'AHMED TRABELSI_BIS', 'CHOKRI ZGHIDI', 'SLIM OUERGHEMMI'],
+    nomVariants: ['AHMED TRABELSI', 'TRABELSI AHMED', 'AHMED TRABELSI_BIS', 'SLIM OUERGHEMMI'],
     codesPrv: ['PRV01', 'PRV04']
   },
   {
@@ -1310,7 +1312,7 @@ const preferredDriveMode = new Map<string, 'export' | 'uc'>();
 
 async function fetchDriveCandidate(url: string, label: string, externalSignal?: AbortSignal): Promise<Buffer | null> {
   try {
-    const timeoutSignal = AbortSignal.timeout(9000);
+    const timeoutSignal = AbortSignal.timeout(18000);
     const signal = externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
@@ -1348,6 +1350,16 @@ async function downloadDriveFileBuffer(fileId: string, gid?: string): Promise<Bu
     : `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${Date.now()}`;
   const directUrl = `https://drive.google.com/uc?export=download&id=${fileId}&confirm=t`;
 
+  // Pour un Google Sheet ciblé par gid, utiliser directement l'export CSV rapide sans gaspiller de requête sur /uc
+  if (gid) {
+    const csvBuf = await fetchDriveCandidate(exportUrl, `csv(${fileId}:${gid})`);
+    if (csvBuf) return csvBuf;
+    const xlsxFallbackUrl = `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${Date.now()}`;
+    const xlsxBuf = await fetchDriveCandidate(xlsxFallbackUrl, `xlsx-fallback(${fileId})`);
+    if (xlsxBuf) return xlsxBuf;
+    throw new Error(`Échec du téléchargement Google Sheets (${fileId})`);
+  }
+
   // Si un endpoint a déjà réussi précédemment pour ce fichier, l'essayer en direct en priorité
   const preferred = preferredDriveMode.get(cacheKey);
   if (preferred === 'export') {
@@ -1378,13 +1390,6 @@ async function downloadDriveFileBuffer(fileId: string, gid?: string): Promise<Bu
     return winner;
   } catch {
     raceCtrl.abort();
-  }
-
-  // Repli format=xlsx si gid avait échoué
-  if (gid) {
-    const xlsxFallbackUrl = `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx&_t=${Date.now()}`;
-    const buf3 = await fetchDriveCandidate(xlsxFallbackUrl, `xlsx-fallback(${fileId})`);
-    if (buf3) return buf3;
   }
 
   throw new Error(`Échec du téléchargement Google Drive (${fileId})`);
@@ -1626,8 +1631,6 @@ async function logSyncEvent(
       writeJsonFileAtomic(SYNC_STATUS_FILE, state);
       return state;
     });
-
-    scheduleWriteSyncExcel(updatedState);
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     console.warn('[SyncStatus] Erreur écriture log:', msg);
@@ -1721,10 +1724,40 @@ function withXlsxParseLock<T>(fn: () => Promise<T> | T): Promise<T> {
 
 const CLIENTS_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 const SYNC_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
-const MAX_SYNC_CACHE_ENTRIES = 4;
+const MAX_SYNC_CACHE_ENTRIES = 6;
 
 function sendJsonCompressed(_req: Request, res: Response, payload: unknown): void {
-  // Utiliser res.json standard : Render compresse déjà automatiquement application/json en edge gzip/br sans conflit d'en-têtes sur mobile
+  res.json(payload);
+}
+
+function buildScopedEtag(baseHash: string, authUser: AuthUser, extraScope = ''): string {
+  const scopeSig = `${baseHash}:${authUser.email}:${authUser.role}:${authUser.isGlobalManager ? '1' : '0'}:${authUser.allowedModules.join(',')}:${extraScope}`;
+  return `"${crypto.createHash('sha1').update(scopeSig).digest('hex').slice(0, 16)}"`;
+}
+
+function isIfNoneMatchHit(req: Request, etag: string): boolean {
+  const raw = req.headers['if-none-match'];
+  if (!raw || typeof raw !== 'string') return false;
+  const cleanTarget = etag.replace(/^W\//i, '').trim();
+  return raw
+    .split(',')
+    .some((part) => {
+      const token = part.trim().replace(/^W\//i, '');
+      return token === cleanTarget || token === '*';
+    });
+}
+
+function sendSyncPayloadWithETag(req: Request, res: Response, payload: any, authUser: AuthUser, cacheMeta?: { contentHash: string; isDiskWarm?: boolean }): void {
+  const etag = cacheMeta
+    ? buildScopedEtag(cacheMeta.contentHash, authUser, cacheMeta.isDiskWarm ? 'warm' : 'live')
+    : `"${crypto.createHash('sha1').update(JSON.stringify(payload) + ':' + authUser.email).digest('hex').slice(0, 16)}"`;
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.setHeader('Vary', 'Cookie');
+  res.setHeader('ETag', etag);
+  if (isIfNoneMatchHit(req, etag)) {
+    res.status(304).end();
+    return;
+  }
   res.json(payload);
 }
 
@@ -1739,17 +1772,18 @@ interface ClientsIndexResult {
 const clientsIndexCache = new Map<string, { data: Record<string, any>; loadedAt: number; sourceUsed: string; isDiskWarm?: boolean }>();
 const clientsInFlight = new Map<string, Promise<ClientsIndexResult>>();
 
-const syncResponseCache = new Map<string, { gzPayload: Buffer; loadedAt: number; isDiskWarm?: boolean }>();
+const syncResponseCache = new Map<string, { gzPayload: Buffer; contentHash: string; loadedAt: number; isDiskWarm?: boolean }>();
 const syncInFlight = new Map<string, Promise<any>>();
 const bgRefreshAttemptedAt = new Map<string, number>();
 
-function setSyncCacheEntry(cacheKey: string, payload: unknown, isDiskWarm: boolean): void {
+function setSyncCacheEntry(cacheKey: string, payload: unknown, isDiskWarm: boolean): { contentHash: string; isDiskWarm: boolean } {
   const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf-8');
+  const contentHash = crypto.createHash('sha1').update(jsonBuf).digest('hex').slice(0, 16);
   const gzPayload = zlib.gzipSync(jsonBuf, { level: 1 });
   if (syncResponseCache.has(cacheKey)) {
     syncResponseCache.delete(cacheKey);
   }
-  syncResponseCache.set(cacheKey, { gzPayload, loadedAt: Date.now(), isDiskWarm });
+  syncResponseCache.set(cacheKey, { gzPayload, contentHash, loadedAt: Date.now(), isDiskWarm });
   while (syncResponseCache.size > MAX_SYNC_CACHE_ENTRIES) {
     const oldestKey = syncResponseCache.keys().next().value;
     if (oldestKey !== undefined) {
@@ -1758,6 +1792,7 @@ function setSyncCacheEntry(cacheKey: string, payload: unknown, isDiskWarm: boole
       break;
     }
   }
+  return { contentHash, isDiskWarm };
 }
 
 function getSyncCachePayload<T>(entry: { gzPayload: Buffer }): T {
@@ -1945,8 +1980,9 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
   cacheKey: string,
   forceRefresh: boolean,
   liveLoader: () => Promise<T>,
-  diskLoader?: () => Promise<T | null>
-): Promise<T & { backgroundRefreshing?: boolean }> {
+  diskLoader?: () => Promise<T | null>,
+  earlyNotModified?: { req: Request; res: Response; authUser: AuthUser }
+): Promise<(T & { backgroundRefreshing?: boolean; _responded304?: boolean; _cacheMeta?: { contentHash: string; isDiskWarm?: boolean } })> {
   const triggerLiveRefresh = (): boolean => {
     const liveFlightKey = `${cacheKey}:live`;
     if (syncInFlight.has(liveFlightKey)) return true;
@@ -1978,13 +2014,24 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
     const cached = syncResponseCache.get(cacheKey);
     if (cached) {
       if (!cached.isDiskWarm && Date.now() - cached.loadedAt < SYNC_CACHE_TTL) {
-        return getSyncCachePayload<T>(cached);
+        if (earlyNotModified) {
+          const etag = buildScopedEtag(cached.contentHash, earlyNotModified.authUser, 'live');
+          if (isIfNoneMatchHit(earlyNotModified.req, etag)) {
+            earlyNotModified.res.setHeader('Cache-Control', 'private, no-cache');
+            earlyNotModified.res.setHeader('Vary', 'Cookie');
+            earlyNotModified.res.setHeader('ETag', etag);
+            earlyNotModified.res.status(304).end();
+            return { _responded304: true } as any;
+          }
+        }
+        const payload = getSyncCachePayload<T>(cached);
+        return { ...payload, _cacheMeta: { contentHash: cached.contentHash, isDiskWarm: false } };
       }
       if (cached.isDiskWarm) {
         const started = triggerLiveRefresh();
-        return { ...getSyncCachePayload<T>(cached), backgroundRefreshing: started };
+        const payload = getSyncCachePayload<T>(cached);
+        return { ...payload, backgroundRefreshing: started, _cacheMeta: { contentHash: cached.contentHash, isDiskWarm: true } };
       }
-      // Purger l'entrée expirée pour libérer la mémoire avant rechargement
       syncResponseCache.delete(cacheKey);
     }
 
@@ -1997,8 +2044,8 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
             if (res) {
               const clean = { ...res };
               delete clean._isLive;
-              setSyncCacheEntry(cacheKey, clean, true);
-              return clean;
+              const meta = setSyncCacheEntry(cacheKey, clean, true);
+              return { clean, meta };
             }
             return null;
           })
@@ -2007,10 +2054,10 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
           });
         syncInFlight.set(diskFlightKey, diskPromise);
       }
-      const diskPayload = await diskPromise;
-      if (diskPayload) {
+      const diskRes = await diskPromise as { clean: any; meta: { contentHash: string; isDiskWarm: boolean } } | null;
+      if (diskRes && diskRes.clean) {
         const started = triggerLiveRefresh();
-        return { ...diskPayload, backgroundRefreshing: started };
+        return { ...diskRes.clean, backgroundRefreshing: started, _cacheMeta: diskRes.meta };
       }
     }
   } else {
@@ -2029,10 +2076,8 @@ async function withSyncCache<T extends { _isLive?: boolean }>(
         const cleanResult = { ...result };
         const liveFlag = Boolean(cleanResult._isLive);
         delete cleanResult._isLive;
-        if (liveFlag) {
-          setSyncCacheEntry(cacheKey, cleanResult, false);
-        }
-        return cleanResult as T;
+        const meta = liveFlag ? setSyncCacheEntry(cacheKey, cleanResult, false) : undefined;
+        return { ...(cleanResult as T), _cacheMeta: meta };
       }
       return result;
     })
@@ -2691,19 +2736,20 @@ async function loadVisitesPayload(clientsFileId: string, forceRefresh: boolean, 
     if (!diskOnly) {
       try {
         const visiteBuffer = await downloadDriveFileBuffer(CONFIG_DRIVE.VISITES_FILE_ID, CONFIG_DRIVE.VISITES_GID);
-        await withXlsxParseLock(async () => {
-          const headSample = visiteBuffer.subarray(0, 300).toString('utf-8');
-          const isCsv = !headSample.startsWith('PK') && (headSample.includes('ID_Visite') || headSample.includes('CODE_CLIENT') || headSample.includes(','));
-          if (isCsv) {
-            rawVisiteData = parseCsvMatrix(visiteBuffer.toString('utf-8'));
-            visiteSourceUsed = `Google Sheet CSV (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
-            isLiveVisites = rawVisiteData.length >= 2;
-            if (isLiveVisites) {
-              try {
-                writeFileAtomic(VISITES_CACHE_CSV, visiteBuffer);
-              } catch {}
-            }
-          } else {
+        const headSample = visiteBuffer.subarray(0, 300).toString('utf-8');
+        const isCsv = !headSample.startsWith('PK') && (headSample.includes('ID_Visite') || headSample.includes('CODE_CLIENT') || headSample.includes(',') || headSample.includes(';'));
+        if (isCsv) {
+          rawVisiteData = parseCsvMatrix(visiteBuffer.toString('utf-8'));
+          visiteSourceUsed = `Google Sheet CSV (${CONFIG_DRIVE.VISITES_FILE_ID} - gid=${CONFIG_DRIVE.VISITES_GID})`;
+          isLiveVisites = rawVisiteData.length >= 2;
+          if (isLiveVisites) {
+            try {
+              writeFileAtomic(VISITES_CACHE_CSV, visiteBuffer);
+            } catch {}
+          }
+          await yieldToEventLoop();
+        } else {
+          await withXlsxParseLock(async () => {
             const visWb = XLSX.read(visiteBuffer, { type: 'buffer', ...XLSX_READ_OPTS });
             const visSheetName = visWb.SheetNames.find((s) => s.toLowerCase().includes('visite')) || visWb.SheetNames[0];
             const visSheet = visWb.Sheets[visSheetName];
@@ -2715,9 +2761,9 @@ async function loadVisitesPayload(clientsFileId: string, forceRefresh: boolean, 
                 writeFileAtomic(VISITES_CACHE_CSV, XLSX.utils.sheet_to_csv(visSheet));
               } catch {}
             }
-          }
-          await yieldToEventLoop();
-        });
+            await yieldToEventLoop();
+          });
+        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn('Erreur lecture Drive Visite Client, repli cache local:', msg);
@@ -2890,19 +2936,20 @@ async function loadOverviewPayload(tasksFileId: string, clientsFileId: string, f
     if (!diskOnly) {
       try {
         const taskBuffer = await downloadDriveFileBuffer(tasksFileId, CONFIG_DRIVE.TASKS_GID);
-        await withXlsxParseLock(async () => {
-          const headSample = taskBuffer.subarray(0, 200).toString('utf-8');
-          const isCsv = !headSample.startsWith('PK') && (headSample.includes('ID_Tache') || headSample.includes(',') || headSample.includes(';'));
-          if (isCsv) {
-            rawTaskData = parseCsvMatrix(taskBuffer.toString('utf-8'));
-            taskSourceUsed = `Google Sheet CSV (${tasksFileId})`;
-            isLiveTasks = rawTaskData.length >= 2;
-            if (isLiveTasks) {
-              try {
-                writeFileAtomic(TASKS_CACHE_CSV, taskBuffer);
-              } catch {}
-            }
-          } else {
+        const headSample = taskBuffer.subarray(0, 200).toString('utf-8');
+        const isCsv = !headSample.startsWith('PK') && (headSample.includes('ID_Tache') || headSample.includes(',') || headSample.includes(';'));
+        if (isCsv) {
+          rawTaskData = parseCsvMatrix(taskBuffer.toString('utf-8'));
+          taskSourceUsed = `Google Sheet CSV (${tasksFileId})`;
+          isLiveTasks = rawTaskData.length >= 2;
+          if (isLiveTasks) {
+            try {
+              writeFileAtomic(TASKS_CACHE_CSV, taskBuffer);
+            } catch {}
+          }
+          await yieldToEventLoop();
+        } else {
+          await withXlsxParseLock(async () => {
             const taskWb = XLSX.read(taskBuffer, { type: 'buffer', ...XLSX_READ_OPTS });
             const taskSheetName = taskWb.SheetNames.find((s) => s.toLowerCase().includes('tach')) || taskWb.SheetNames[0];
             const taskSheet = taskWb.Sheets[taskSheetName];
@@ -2916,9 +2963,9 @@ async function loadOverviewPayload(tasksFileId: string, clientsFileId: string, f
                 } catch {}
               }
             }
-          }
-          await yieldToEventLoop();
-        });
+            await yieldToEventLoop();
+          });
+        }
       } catch (err: unknown) {
         taskErrorMsg = err instanceof Error ? err.message : String(err);
         console.warn('Erreur lecture Drive pour tâches, repli cache local:', taskErrorMsg);
@@ -3537,14 +3584,20 @@ async function loadFrigosInventairePayload(fileId: string, sheetParam: string, d
   const majStr = formatMajDate();
   let buffer: Buffer | null = null;
   let isLiveInventaire = false;
+  let isCsvSource = false;
 
   if (!diskOnly) {
     try {
-      buffer = await downloadDriveFileBuffer(fileId);
-      if (buffer && buffer.length > 1000) {
+      const useCsvGid = sheetParam.toLowerCase().trim() === CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET.toLowerCase()
+        ? CONFIG_DRIVE.FRIGOS_INVENTAIRE_GID
+        : undefined;
+      buffer = await downloadDriveFileBuffer(fileId, useCsvGid);
+      if (buffer && buffer.length > 500) {
         isLiveInventaire = true;
+        const head = buffer.subarray(0, 220).toString('utf-8');
+        isCsvSource = !head.startsWith('PK') && (head.includes('ID_Inventaire') || head.includes('Numero_Serie') || head.includes(','));
         try {
-          writeFileAtomic(FRIGOS_INVENTAIRE_CACHE_XLSX, buffer);
+          writeFileAtomic(isCsvSource ? FRIGOS_INVENTAIRE_CACHE_CSV : FRIGOS_INVENTAIRE_CACHE_XLSX, buffer);
         } catch {}
       }
     } catch (err: unknown) {
@@ -3553,8 +3606,12 @@ async function loadFrigosInventairePayload(fileId: string, sheetParam: string, d
     }
   }
 
-  if (!buffer && fs.existsSync(FRIGOS_INVENTAIRE_CACHE_XLSX)) {
+  if (!buffer && fs.existsSync(FRIGOS_INVENTAIRE_CACHE_CSV)) {
+    buffer = fs.readFileSync(FRIGOS_INVENTAIRE_CACHE_CSV);
+    isCsvSource = true;
+  } else if (!buffer && fs.existsSync(FRIGOS_INVENTAIRE_CACHE_XLSX)) {
     buffer = fs.readFileSync(FRIGOS_INVENTAIRE_CACHE_XLSX);
+    isCsvSource = false;
   }
 
   if (!buffer) {
@@ -3565,35 +3622,49 @@ async function loadFrigosInventairePayload(fileId: string, sheetParam: string, d
   let bufToParse: Buffer | null = buffer;
   buffer = null;
 
-  const { targetSheetName, items } = await withXlsxParseLock(async () => {
-    const workbook = XLSX.read(bufToParse!, { type: 'buffer', ...XLSX_READ_OPTS });
-    bufToParse = null;
-    const sheetNames = workbook.SheetNames;
-    let resolvedSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase().trim());
-    if (!resolvedSheetName) {
-      resolvedSheetName = sheetNames.find((s) => s.toLowerCase().includes('inventaire frz') || s.toLowerCase().includes('inventaire'));
-    }
-    if (!resolvedSheetName) resolvedSheetName = sheetNames[0];
+  const { targetSheetName, items } = isCsvSource
+    ? await (async () => {
+        const csvText = bufToParse!.toString('utf-8');
+        bufToParse = null;
+        const rawData = parseCsvMatrix(csvText);
+        if (!rawData || rawData.length < 2) {
+          const emptyErr = new Error('La feuille inventaire CSV ne contient aucune ligne.') as Error & { statusCode?: number };
+          emptyErr.statusCode = 400;
+          throw emptyErr;
+        }
+        const parsedItems = await parseFrigosInventaireRows(rawData);
+        rawData.length = 0;
+        return { targetSheetName: `${sheetParam} (CSV)`, items: parsedItems };
+      })()
+    : await withXlsxParseLock(async () => {
+        const workbook = XLSX.read(bufToParse!, { type: 'buffer', ...XLSX_READ_OPTS });
+        bufToParse = null;
+        const sheetNames = workbook.SheetNames;
+        let resolvedSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase().trim());
+        if (!resolvedSheetName) {
+          resolvedSheetName = sheetNames.find((s) => s.toLowerCase().includes('inventaire frz') || s.toLowerCase().includes('inventaire'));
+        }
+        if (!resolvedSheetName) resolvedSheetName = sheetNames[0];
 
-    const sheet = workbook.Sheets[resolvedSheetName];
-    if (!sheet) {
-      const notFoundErr = new Error(`Feuille '${sheetParam}' introuvable dans le classeur.`) as Error & { statusCode?: number };
-      notFoundErr.statusCode = 404;
-      throw notFoundErr;
-    }
+        const sheet = workbook.Sheets[resolvedSheetName];
+        if (!sheet) {
+          const notFoundErr = new Error(`Feuille '${sheetParam}' introuvable dans le classeur.`) as Error & { statusCode?: number };
+          notFoundErr.statusCode = 404;
+          throw notFoundErr;
+        }
 
-    const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-    if (!rawData || rawData.length < 2) {
-      const emptyErr = new Error('La feuille inventaire ne contient aucune ligne.') as Error & { statusCode?: number };
-      emptyErr.statusCode = 400;
-      throw emptyErr;
-    }
+        const rawData: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+        if (!rawData || rawData.length < 2) {
+          const emptyErr = new Error('La feuille inventaire ne contient aucune ligne.') as Error & { statusCode?: number };
+          emptyErr.statusCode = 400;
+          throw emptyErr;
+        }
 
-    const parsedItems = await parseFrigosInventaireRows(rawData);
-    rawData.length = 0;
+        const parsedItems = await parseFrigosInventaireRows(rawData);
+        rawData.length = 0;
 
-    return { targetSheetName: resolvedSheetName, items: parsedItems };
-  });
+        return { targetSheetName: resolvedSheetName, items: parsedItems };
+      });
 
   return {
     _isLive: isLiveInventaire,
@@ -3636,14 +3707,16 @@ async function loadFrigosPayload(fileId: string, sheetParam: string, diskOnly: b
   }
 
   if (!buffer) {
+    if (diskOnly) return null;
     throw new Error('Impossible de télécharger le fichier des frigos.');
   }
 
-  const bufToParse = buffer;
+  let bufToParse: Buffer | null = buffer;
   buffer = null;
 
   const { targetSheetName, frigos } = await withXlsxParseLock(async () => {
-    const workbook = XLSX.read(bufToParse, { type: 'buffer', ...XLSX_READ_OPTS });
+    const workbook = XLSX.read(bufToParse!, { type: 'buffer', ...XLSX_READ_OPTS });
+    bufToParse = null;
     const sheetNames = workbook.SheetNames;
     let resolvedSheetName = sheetNames.find((s) => s.toLowerCase().trim() === sheetParam.toLowerCase());
     if (!resolvedSheetName) {
@@ -3780,10 +3853,6 @@ async function loadFrigosPayload(fileId: string, sheetParam: string, diskOnly: b
 // GOOGLE DRIVE SYNCHRONISATION ENDPOINT (AUTH + SERVER-SIDE RBAC)
 // =========================================================================
 app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-
   const authUser = req.authUser!;
   const type = String(req.query.type || 'frigos').trim();
   const forceRefresh = req.query.force === '1' || req.query.force === 'true';
@@ -3813,7 +3882,7 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
     if (!authUser.isAdmin && (queryFileId || queryClientsFileId || queryTasksFileId)) {
       return res.status(403).json({
         success: false,
-        error: 'Seul l\'administrateur peut spécifier un fichier Drive personnalisé'
+        error: "Seul l'administrateur peut spécifier un fichier Drive personnalisé"
       });
     }
 
@@ -3836,43 +3905,15 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
         cacheKey,
         forceRefresh,
         () => loadVisitesPayload(clientsFileId, forceRefresh, false),
-        () => loadVisitesPayload(clientsFileId, false, true)
+        () => loadVisitesPayload(clientsFileId, false, true),
+        { req, res, authUser }
       );
+      if (result._responded304) return;
+      const cacheMeta = result._cacheMeta;
+      const cleanResult = { ...result };
+      delete cleanResult._cacheMeta;
 
-      if (!authUser.isAdmin && !authUser.isGlobalManager && result?.realisation) {
-        const savedConfig = readJsonFile<Record<string, any>>(CONFIG_FILE, {});
-        const clientsFileId = isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
-        const { clientsIndex } = await loadClientsIndex(clientsFileId, false, false);
-        const allowedCodes = new Set<string>();
-        const origRows: [string, number, string, number][] = Array.isArray(result.realisation.rows) ? result.realisation.rows : [];
-        const filteredRows: [string, number, string, number][] = [];
-        const origNoms: Record<string, string> = result.realisation.noms || {};
-        const filteredNoms: Record<string, string> = {};
-
-        for (let i = 0; i < origRows.length; i++) {
-          const row = origRows[i];
-          const code = cleCode(row[0]);
-          const unpadded = code.replace(/^0+/, '');
-          const cl = (code && clientsIndex[code]) || (unpadded && clientsIndex[unpadded]);
-          if (cl && isRecordAuthorizedForUser({ chefZone: cl.chef, repr: cl.repr }, authUser)) {
-            allowedCodes.add(row[0]);
-            filteredRows.push(row);
-          }
-        }
-        for (const code of allowedCodes) {
-          if (origNoms[code]) filteredNoms[code] = origNoms[code];
-        }
-        return sendJsonCompressed(req, res, {
-          ...result,
-          realisation: {
-            ...result.realisation,
-            rows: filteredRows,
-            noms: filteredNoms
-          }
-        });
-      }
-
-      return sendJsonCompressed(req, res, result);
+      return sendSyncPayloadWithETag(req, res, cleanResult, authUser, cacheMeta);
     }
 
     // -------------------------------------------------------------
@@ -3894,10 +3935,15 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
         cacheKey,
         forceRefresh,
         () => loadFrigosInventairePayload(fileId, sheetParam, false),
-        () => loadFrigosInventairePayload(fileId, sheetParam, true).catch(() => null)
+        () => loadFrigosInventairePayload(fileId, sheetParam, true).catch(() => null),
+        { req, res, authUser }
       );
+      if (result._responded304) return;
+      const cacheMeta = result._cacheMeta;
+      const cleanResult = { ...result };
+      delete cleanResult._cacheMeta;
 
-      return sendJsonCompressed(req, res, result);
+      return sendSyncPayloadWithETag(req, res, cleanResult, authUser, cacheMeta);
     }
 
     // -------------------------------------------------------------
@@ -3917,11 +3963,16 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
         cacheKey,
         forceRefresh,
         () => loadOverviewPayload(tasksFileId, clientsFileId, forceRefresh, false),
-        () => loadOverviewPayload(tasksFileId, clientsFileId, false, true)
+        () => loadOverviewPayload(tasksFileId, clientsFileId, false, true),
+        { req, res, authUser }
       );
+      if (fullPayload._responded304) return;
+      const cacheMeta = fullPayload._cacheMeta;
+      const cleanFull = { ...fullPayload };
+      delete cleanFull._cacheMeta;
 
       // Apply server-side RBAC filtering per authenticated user
-      const allTasks: any[] = Array.isArray(fullPayload.tasks) ? fullPayload.tasks : [];
+      const allTasks: any[] = Array.isArray(cleanFull.tasks) ? cleanFull.tasks : [];
       const filteredTasks = (authUser.isAdmin || authUser.isGlobalManager)
         ? allTasks
         : allTasks.filter((t) => isRecordAuthorizedForUser({
@@ -3932,12 +3983,12 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
             demandeur: t.demandeur
           }, authUser));
 
-      return sendJsonCompressed(req, res, {
-        ...fullPayload,
+      return sendSyncPayloadWithETag(req, res, {
+        ...cleanFull,
         total: filteredTasks.length,
         matchedCount: filteredTasks.filter((t) => t.trouve).length,
         tasks: filteredTasks
-      });
+      }, authUser, (authUser.isAdmin || authUser.isGlobalManager) ? cacheMeta : undefined);
     }
 
     // -------------------------------------------------------------
@@ -4023,16 +4074,20 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
             realisation: { rows, noms, maj: majStr }
           };
         });
-      });
+      }, undefined, { req, res, authUser });
+      if (result._responded304) return;
+      const cacheMeta = result._cacheMeta;
+      const cleanReal = { ...result };
+      delete cleanReal._cacheMeta;
 
-      if (!authUser.isAdmin && !authUser.isGlobalManager && result?.realisation) {
+      if (!authUser.isAdmin && !authUser.isGlobalManager && cleanReal?.realisation) {
         const savedConfig = readJsonFile<Record<string, any>>(CONFIG_FILE, {});
         const clientsFileId = isValidDriveId(savedConfig.clientsFileId) ? savedConfig.clientsFileId : CONFIG_DRIVE.CLIENTS_FILE_ID;
         const { clientsIndex } = await loadClientsIndex(clientsFileId, false, false);
         const allowedCodes = new Set<string>();
-        const origRows: [string, number, string, number][] = Array.isArray(result.realisation.rows) ? result.realisation.rows : [];
+        const origRows: [string, number, string, number][] = Array.isArray(cleanReal.realisation.rows) ? cleanReal.realisation.rows : [];
         const filteredRows: [string, number, string, number][] = [];
-        const origNoms: Record<string, string> = result.realisation.noms || {};
+        const origNoms: Record<string, string> = cleanReal.realisation.noms || {};
         const filteredNoms: Record<string, string> = {};
 
         for (let i = 0; i < origRows.length; i++) {
@@ -4048,42 +4103,17 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
         for (const code of allowedCodes) {
           if (origNoms[code]) filteredNoms[code] = origNoms[code];
         }
-        return sendJsonCompressed(req, res, {
-          ...result,
+        return sendSyncPayloadWithETag(req, res, {
+          ...cleanReal,
           realisation: {
-            ...result.realisation,
+            ...cleanReal.realisation,
             rows: filteredRows,
             noms: filteredNoms
           }
-        });
+        }, authUser);
       }
 
-      return sendJsonCompressed(req, res, result);
-    }
-
-    // -------------------------------------------------------------
-    // CAS 0B : INVENTAIRE FRIGOS (DIRECTEURS & SERVICE LOGISTIQUE)
-    // -------------------------------------------------------------
-    if (type === 'inventaire') {
-      if (!authUser.isAdmin && !authUser.canAccessInventaire && !authUser.allowedModules.includes('pInventaire')) {
-        return res.status(403).json({
-          success: false,
-          error: 'Accès réservé à la Direction et au Service Logistique'
-        });
-      }
-
-      const fileId = queryFileId || CONFIG_DRIVE.FRIGOS_INVENTAIRE_FILE_ID;
-      const sheetParam = String(req.query.sheet || CONFIG_DRIVE.FRIGOS_INVENTAIRE_SHEET).trim();
-      const cacheKey = `inventaire:${fileId}:${sheetParam}`;
-
-      const result = await withSyncCache(
-        cacheKey,
-        forceRefresh,
-        () => loadFrigosInventairePayload(fileId, sheetParam, false),
-        () => loadFrigosInventairePayload(fileId, sheetParam, true).catch(() => null)
-      );
-
-      return sendJsonCompressed(req, res, result);
+      return sendSyncPayloadWithETag(req, res, cleanReal, authUser, cacheMeta);
     }
 
     // -------------------------------------------------------------
@@ -4101,10 +4131,15 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
       cacheKey,
       forceRefresh,
       () => loadFrigosPayload(fileId, sheetParam, false),
-      () => loadFrigosPayload(fileId, sheetParam, true)
+      () => loadFrigosPayload(fileId, sheetParam, true).catch(() => null),
+      { req, res, authUser }
     );
+    if (fullFrigosPayload._responded304) return;
+    const cacheMeta = fullFrigosPayload._cacheMeta;
+    const cleanFrigosPayload = { ...fullFrigosPayload };
+    delete cleanFrigosPayload._cacheMeta;
 
-    const allFrigos: any[] = Array.isArray(fullFrigosPayload.frigos) ? fullFrigosPayload.frigos : [];
+    const allFrigos: any[] = Array.isArray(cleanFrigosPayload.frigos) ? cleanFrigosPayload.frigos : [];
     const filteredFrigos = (authUser.isAdmin || authUser.isGlobalManager)
       ? allFrigos
       : allFrigos.filter((f) => isRecordAuthorizedForUser({
@@ -4115,11 +4150,11 @@ app.get('/api/sync-drive', syncLimiter, requireAuth, async (req: AuthenticatedRe
           repr: f.nomRep
         }, authUser));
 
-    return sendJsonCompressed(req, res, {
-      ...fullFrigosPayload,
+    return sendSyncPayloadWithETag(req, res, {
+      ...cleanFrigosPayload,
       total: filteredFrigos.length,
       frigos: filteredFrigos
-    });
+    }, authUser, (authUser.isAdmin || authUser.isGlobalManager) ? cacheMeta : undefined);
   } catch (err: unknown) {
     const errObj = err as Error & { statusCode?: number };
     const message = errObj?.message || 'Erreur lors de la synchronisation Google Drive';
@@ -4262,9 +4297,7 @@ app.get('/api/sync-status/excel', requireAuth, requireAdmin, async (_req: Authen
     if (pendingExcelPromise) {
       await pendingExcelPromise;
     }
-    if (!fs.existsSync(SYNC_EXCEL_FILE)) {
-      await writeSyncExcelNow();
-    }
+    await writeSyncExcelNow();
     if (!fs.existsSync(SYNC_EXCEL_FILE)) {
       return res.status(404).json({
         error: 'Fichier Excel non encore généré. Attendez la prochaine synchronisation ou rechargez les données.'

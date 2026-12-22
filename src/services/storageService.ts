@@ -111,6 +111,8 @@ const VISITES_RECONCIL_KEY = 'eskimo_paname_visites_reconcil';
 const INVENTAIRE_KEY = 'eskimo_paname_inventaire';
 const MAJ_KEY = 'eskimo_paname_last_maj';
 const ACCESS_MODE_KEY = 'eskimo_paname_access_mode';
+const AUTH_USER_SCOPE_KEY = 'eskimo_paname_auth_user_scope';
+const SYNC_ETAGS_KEY = 'eskimo_paname_sync_etags';
 const CDZ_PERMISSIONS_KEY = 'eskimo_paname_cdz_permissions';
 const MANAGERS_LIST_KEY = 'eskimo_paname_managers_list';
 const TASKS_FILE_ID_KEY = 'eski_paname_tasks_file_id';
@@ -343,6 +345,8 @@ export const storageService = {
         INVENTAIRE_KEY,
         MAJ_KEY,
         ACCESS_MODE_KEY,
+        AUTH_USER_SCOPE_KEY,
+        SYNC_ETAGS_KEY,
         CDZ_PERMISSIONS_KEY,
         MANAGERS_LIST_KEY,
         TASKS_FILE_ID_KEY,
@@ -351,6 +355,49 @@ export const storageService = {
       for (const k of keysToRemove) {
         localStorage.removeItem(k);
       }
+    } catch {}
+  },
+
+  async ensureUserScope(email: string): Promise<boolean> {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) return false;
+    try {
+      const prev = (localStorage.getItem(AUTH_USER_SCOPE_KEY) || '').trim().toLowerCase();
+      if (prev && prev !== cleanEmail) {
+        await idbClear();
+        localStorage.removeItem(SYNC_ETAGS_KEY);
+        localStorage.removeItem(MAJ_KEY);
+        localStorage.setItem(AUTH_USER_SCOPE_KEY, cleanEmail);
+        return true;
+      }
+      if (!prev) {
+        localStorage.setItem(AUTH_USER_SCOPE_KEY, cleanEmail);
+      }
+    } catch {}
+    return false;
+  },
+
+  loadSyncEtag(dataset: string): string {
+    try {
+      const raw = localStorage.getItem(SYNC_ETAGS_KEY);
+      if (!raw) return '';
+      const map = JSON.parse(raw) as Record<string, string>;
+      return typeof map?.[dataset] === 'string' ? map[dataset] : '';
+    } catch {
+      return '';
+    }
+  },
+
+  saveSyncEtag(dataset: string, etag: string | null) {
+    try {
+      const raw = localStorage.getItem(SYNC_ETAGS_KEY);
+      const map: Record<string, string> = raw ? (JSON.parse(raw) || {}) : {};
+      if (!etag) {
+        delete map[dataset];
+      } else {
+        map[dataset] = etag;
+      }
+      localStorage.setItem(SYNC_ETAGS_KEY, JSON.stringify(map));
     } catch {}
   }
 };

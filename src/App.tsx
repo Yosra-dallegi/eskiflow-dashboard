@@ -183,14 +183,36 @@ export default function App() {
   const [isSyncingDrive, setIsSyncingDrive] = useState<boolean>(false);
   const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  const overviewAbortRef = useRef<AbortController | null>(null);
+  const overviewBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const overviewBgRetryCountRef = useRef<number>(0);
+  const frigosAbortRef = useRef<AbortController | null>(null);
+  const frigosBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const frigosBgRetryCountRef = useRef<number>(0);
   const visitesAbortRef = useRef<AbortController | null>(null);
   const visitesBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visitesBgRetryCountRef = useRef<number>(0);
   const inventaireAbortRef = useRef<AbortController | null>(null);
   const inventaireBgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inventaireBgRetryCountRef = useRef<number>(0);
+  const hasFetchedVisitesRef = useRef<boolean>(false);
+  const hasFetchedInventaireRef = useRef<boolean>(false);
+  const visitesServerLoadedRef = useRef<boolean>(false);
+  const inventaireServerLoadedRef = useRef<boolean>(false);
+  const lastTabSyncAtRef = useRef<Record<string, number>>({});
+  const tasksLenRef = useRef<number>(0);
+  const frigosLenRef = useRef<number>(0);
+  const visitesLenRef = useRef<number>(0);
+  const inventaireLenRef = useRef<number>(0);
+  const activeTabRef = useRef<ModuleKey>(activeTab);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  tasksLenRef.current = tasks.length;
+  frigosLenRef.current = frigoData.frigos.length;
+  visitesLenRef.current = visiteData.clients.length + visiteData.visites.length;
+  inventaireLenRef.current = inventaireData.items.length;
+  activeTabRef.current = activeTab;
 
   const showSyncFeedback = useCallback((next: { type: 'success' | 'error'; message: string }, durationMs = 8000) => {
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
@@ -204,9 +226,13 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (overviewBgTimerRef.current) clearTimeout(overviewBgTimerRef.current);
+      if (frigosBgTimerRef.current) clearTimeout(frigosBgTimerRef.current);
       if (visitesBgTimerRef.current) clearTimeout(visitesBgTimerRef.current);
       if (inventaireBgTimerRef.current) clearTimeout(inventaireBgTimerRef.current);
       if (refreshAbortRef.current) refreshAbortRef.current.abort();
+      if (overviewAbortRef.current) overviewAbortRef.current.abort();
+      if (frigosAbortRef.current) frigosAbortRef.current.abort();
       if (visitesAbortRef.current) visitesAbortRef.current.abort();
       if (inventaireAbortRef.current) inventaireAbortRef.current.abort();
     };
@@ -267,9 +293,10 @@ export default function App() {
   const deferredISearch = useDeferredValue(iSearch);
 
   const applyAuthenticatedUser = useCallback((user: AuthUser) => {
+    const emailLower = user.email.trim().toLowerCase();
+    void storageService.ensureUserScope(emailLower);
     setAuthUser(user);
     setAuthError(null);
-    const emailLower = user.email.trim().toLowerCase();
     setAccessMode(emailLower);
 
     // Appliquer ?view= une seule fois après authentification si autorisé
@@ -436,21 +463,35 @@ export default function App() {
         setFilterChefs([]);
         setZChefs([]);
       }
-      if (perm && Array.isArray(perm.allowedModules) && perm.allowedModules.length > 0) {
-        if (!perm.allowedModules.includes(activeTab)) {
-          setActiveTab(perm.allowedModules[0] || 'pOverview');
-        }
-      }
     } else {
       setFilterChefs([]);
       setZChefs([]);
+    }
+    if (perm && Array.isArray(perm.allowedModules) && perm.allowedModules.length > 0) {
+      const targetMods = [...perm.allowedModules];
+      if (isInventaireAuthorized(cleanMode, cdzPermissions) && !targetMods.includes('pInventaire')) {
+        targetMods.push('pInventaire');
+      }
+      if (!targetMods.includes(activeTab)) {
+        setActiveTab(targetMods[0] || 'pOverview');
+      }
     }
   };
 
   const handleSessionExpired = useCallback(() => {
     if (refreshAbortRef.current) refreshAbortRef.current.abort();
+    if (overviewAbortRef.current) overviewAbortRef.current.abort();
+    if (frigosAbortRef.current) frigosAbortRef.current.abort();
     if (visitesAbortRef.current) visitesAbortRef.current.abort();
     if (inventaireAbortRef.current) inventaireAbortRef.current.abort();
+    if (overviewBgTimerRef.current) {
+      clearTimeout(overviewBgTimerRef.current);
+      overviewBgTimerRef.current = null;
+    }
+    if (frigosBgTimerRef.current) {
+      clearTimeout(frigosBgTimerRef.current);
+      frigosBgTimerRef.current = null;
+    }
     if (visitesBgTimerRef.current) {
       clearTimeout(visitesBgTimerRef.current);
       visitesBgTimerRef.current = null;
@@ -459,10 +500,20 @@ export default function App() {
       clearTimeout(inventaireBgTimerRef.current);
       inventaireBgTimerRef.current = null;
     }
+    hasFetchedVisitesRef.current = false;
+    hasFetchedInventaireRef.current = false;
+    visitesServerLoadedRef.current = false;
+    inventaireServerLoadedRef.current = false;
+    lastTabSyncAtRef.current = {};
+    void storageService.clearAll();
     setInitialLoginEmail((prev) => prev || authUser?.email || '');
     setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
     setAuthUser(null);
     setAccessMode('');
+    setTasks([]);
+    setFrigoData({ frigos: [], maj: '' });
+    setVisiteData({ visites: [], clients: [], maj: '' });
+    setInventaireData({ items: [], maj: '' });
     setSyncFeedback(null);
     setOverviewError(null);
     setFrigosError(null);
@@ -477,8 +528,18 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     if (refreshAbortRef.current) refreshAbortRef.current.abort();
+    if (overviewAbortRef.current) overviewAbortRef.current.abort();
+    if (frigosAbortRef.current) frigosAbortRef.current.abort();
     if (visitesAbortRef.current) visitesAbortRef.current.abort();
     if (inventaireAbortRef.current) inventaireAbortRef.current.abort();
+    if (overviewBgTimerRef.current) {
+      clearTimeout(overviewBgTimerRef.current);
+      overviewBgTimerRef.current = null;
+    }
+    if (frigosBgTimerRef.current) {
+      clearTimeout(frigosBgTimerRef.current);
+      frigosBgTimerRef.current = null;
+    }
     if (visitesBgTimerRef.current) {
       clearTimeout(visitesBgTimerRef.current);
       visitesBgTimerRef.current = null;
@@ -487,6 +548,11 @@ export default function App() {
       clearTimeout(inventaireBgTimerRef.current);
       inventaireBgTimerRef.current = null;
     }
+    hasFetchedVisitesRef.current = false;
+    hasFetchedInventaireRef.current = false;
+    visitesServerLoadedRef.current = false;
+    inventaireServerLoadedRef.current = false;
+    lastTabSyncAtRef.current = {};
     await logoutSession();
     await storageService.clearAll();
     setAuthUser(null);
@@ -559,7 +625,7 @@ export default function App() {
     }
   }, [authUser, accessMode, isAdmin, activeTab, canAccessVisites, canAccessInventaire]);
 
-  // Synchronisation confidentielle des Visites Clients
+  // Synchronisation confidentielle des Visites Clients (à la demande + ETag 304)
   const syncVisitesFromServer = useCallback(async (showFeedback = false) => {
     if (!authUser || !isVisitesConfidentialAuthorized(accessMode)) return;
 
@@ -573,15 +639,28 @@ export default function App() {
     setVisitesError(null);
     try {
       const forceParam = showFeedback ? '&force=1' : '';
-      const res = await fetch(`/api/sync-drive?type=visites${forceParam}&_t=${Date.now()}`, {
+      const headers: Record<string, string> = {};
+      if (!showFeedback && visitesLenRef.current > 0) {
+        const savedEtag = storageService.loadSyncEtag('visites');
+        if (savedEtag) headers['If-None-Match'] = savedEtag;
+      }
+      const res = await fetch(`/api/sync-drive?type=visites${forceParam}`, {
         credentials: 'include',
+        headers,
         signal: controller.signal
       });
-      const data = await parseJsonSafe(res);
       if (res.status === 401) {
         handleSessionExpired();
         return;
       }
+      hasFetchedVisitesRef.current = true;
+      lastTabSyncAtRef.current.pVisites = Date.now();
+      if (res.status === 304) {
+        visitesServerLoadedRef.current = true;
+        setVisitesError(null);
+        return;
+      }
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         if (controller.signal.aborted) return;
         const fallbackMsg = data?._parseError
@@ -589,6 +668,8 @@ export default function App() {
           : `Erreur serveur (${res.status}) lors de la synchronisation Visites Clients.`;
         throw new Error(data?.error || fallbackMsg);
       }
+      const etag = res.headers.get('ETag');
+      if (etag) storageService.saveSyncEtag('visites', etag);
       const nextVisData: VisiteData = {
         visites: data.visites || [],
         clients: data.clients || [],
@@ -596,6 +677,7 @@ export default function App() {
         totalVisites: data.totalVisites,
         totalClients: data.totalClients
       };
+      visitesServerLoadedRef.current = true;
       setVisiteData(nextVisData);
       setVisitesError(null);
       await storageService.saveVisitesData(nextVisData);
@@ -607,7 +689,7 @@ export default function App() {
         visitesBgRetryCountRef.current += 1;
         visitesBgTimerRef.current = setTimeout(() => {
           syncVisitesFromServer(false);
-        }, 6000);
+        }, 7000);
       } else if (!data.backgroundRefreshing) {
         visitesBgRetryCountRef.current = 0;
       }
@@ -619,6 +701,7 @@ export default function App() {
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
+      hasFetchedVisitesRef.current = true;
       const errMsg = err?.message || 'Impossible de charger les Visites Clients depuis le serveur.';
       setVisitesError(errMsg);
       if (showFeedback) {
@@ -627,57 +710,42 @@ export default function App() {
     } finally {
       if (visitesAbortRef.current === controller) {
         visitesAbortRef.current = null;
+        setIsSyncingVisites(false);
       }
-      setIsSyncingVisites(false);
     }
   }, [authUser, accessMode, showSyncFeedback, handleSessionExpired]);
 
-  // Chargement des Visites Clients (prioritaire sur l'onglet pVisites, différé sinon pour ne pas ralentir l'ouverture)
+  // Hydratation IndexedDB des Visites Clients (sans requête réseau tant que l'onglet n'est pas ouvert)
   useEffect(() => {
     if (!authUser || !canAccessVisites) {
       setVisiteData({ visites: [], clients: [], maj: '' });
-      storageService.clearVisitesData();
+      if (!authUser) {
+        storageService.clearVisitesData();
+      }
       return;
     }
     if (authUser.mustChangePassword) return;
     let cancelled = false;
-    let delayedTimer: ReturnType<typeof setTimeout> | null = null;
 
     storageService.loadVisitesData().then((cached) => {
-      if (!cancelled && cached && (cached.visites?.length > 0 || cached.clients?.length > 0)) {
+      if (!cancelled && !visitesServerLoadedRef.current && cached && (cached.visites?.length > 0 || cached.clients?.length > 0)) {
         setVisiteData(cached);
       }
     });
 
-    if (activeTab === 'pVisites') {
-      syncVisitesFromServer(false);
-    } else {
-      delayedTimer = setTimeout(() => {
-        if (!cancelled) syncVisitesFromServer(false);
-      }, 1200);
-    }
-
     return () => {
       cancelled = true;
-      if (delayedTimer) clearTimeout(delayedTimer);
-      if (visitesAbortRef.current) {
-        visitesAbortRef.current.abort();
-      }
     };
-  }, [authUser, canAccessVisites, syncVisitesFromServer]);
+  }, [authUser, canAccessVisites]);
 
-  // Relance automatique si l'utilisateur bascule sur l'onglet Visites alors que les données sont encore vides
+  // Chargement à la demande lorsque l'utilisateur ouvre ou revient sur l'onglet Visites
   useEffect(() => {
-    if (
-      activeTab === 'pVisites' &&
-      authUser &&
-      !authUser.mustChangePassword &&
-      canAccessVisites &&
-      !isSyncingVisites &&
-      !visitesError &&
-      visiteData.clients.length === 0 &&
-      visiteData.visites.length === 0
-    ) {
+    if (activeTab !== 'pVisites' || !authUser || authUser.mustChangePassword || !canAccessVisites) return;
+    if (isSyncingVisites || visitesError) return;
+    const isEmpty = visiteData.clients.length === 0 && visiteData.visites.length === 0;
+    const lastTs = lastTabSyncAtRef.current.pVisites || 0;
+    const isStale = Date.now() - lastTs > 5 * 60 * 1000;
+    if ((!hasFetchedVisitesRef.current && isEmpty) || isStale) {
       syncVisitesFromServer(false);
     }
   }, [
@@ -691,7 +759,7 @@ export default function App() {
     syncVisitesFromServer
   ]);
 
-  // Synchronisation de l'Inventaire Frigos (Directeurs & Service Logistique)
+  // Synchronisation de l'Inventaire Frigos (Directeurs & Service Logistique, à la demande + ETag 304)
   const syncInventaireFromServer = useCallback(async (showFeedback = false) => {
     if (!authUser || !canAccessInventaire) return;
 
@@ -705,15 +773,28 @@ export default function App() {
     setInventaireError(null);
     try {
       const forceParam = showFeedback ? '&force=1' : '';
-      const res = await fetch(`/api/sync-drive?type=inventaire${forceParam}&_t=${Date.now()}`, {
+      const headers: Record<string, string> = {};
+      if (!showFeedback && inventaireLenRef.current > 0) {
+        const savedEtag = storageService.loadSyncEtag('inventaire');
+        if (savedEtag) headers['If-None-Match'] = savedEtag;
+      }
+      const res = await fetch(`/api/sync-drive?type=inventaire${forceParam}`, {
         credentials: 'include',
+        headers,
         signal: controller.signal
       });
-      const data = await parseJsonSafe(res);
       if (res.status === 401) {
         handleSessionExpired();
         return;
       }
+      hasFetchedInventaireRef.current = true;
+      lastTabSyncAtRef.current.pInventaire = Date.now();
+      if (res.status === 304) {
+        inventaireServerLoadedRef.current = true;
+        setInventaireError(null);
+        return;
+      }
+      const data = await parseJsonSafe(res);
       if (!res.ok || !data?.success) {
         if (controller.signal.aborted) return;
         const fallbackMsg = data?._parseError
@@ -721,12 +802,15 @@ export default function App() {
           : `Erreur serveur (${res.status}) lors de la synchronisation Inventaire Frigos.`;
         throw new Error(data?.error || fallbackMsg);
       }
+      const etag = res.headers.get('ETag');
+      if (etag) storageService.saveSyncEtag('inventaire', etag);
       const nextInvData: InventaireData = {
         items: (data.items || []).map(computeInventaireStatutFrigo),
         maj: data.maj || '',
         total: data.total,
         source: data.source
       };
+      inventaireServerLoadedRef.current = true;
       setInventaireData(nextInvData);
       setInventaireError(null);
       await storageService.saveInventaireData(nextInvData);
@@ -738,7 +822,7 @@ export default function App() {
         inventaireBgRetryCountRef.current += 1;
         inventaireBgTimerRef.current = setTimeout(() => {
           syncInventaireFromServer(false);
-        }, 6000);
+        }, 7000);
       } else if (!data.backgroundRefreshing) {
         inventaireBgRetryCountRef.current = 0;
       }
@@ -750,6 +834,7 @@ export default function App() {
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
+      hasFetchedInventaireRef.current = true;
       const errMsg = err?.message || "Impossible de charger l'Inventaire Frigos depuis le serveur.";
       setInventaireError(errMsg);
       if (showFeedback) {
@@ -758,56 +843,42 @@ export default function App() {
     } finally {
       if (inventaireAbortRef.current === controller) {
         inventaireAbortRef.current = null;
+        setIsSyncingInventaire(false);
       }
-      setIsSyncingInventaire(false);
     }
   }, [authUser, canAccessInventaire, showSyncFeedback, handleSessionExpired]);
 
-  // Chargement de l'Inventaire Frigos (prioritaire sur pInventaire, différé sinon pour ne pas ralentir l'ouverture)
+  // Hydratation IndexedDB de l'Inventaire Frigos (sans requête réseau tant que l'onglet n'est pas ouvert)
   useEffect(() => {
     if (!authUser || !canAccessInventaire) {
       setInventaireData({ items: [], maj: '' });
-      storageService.clearInventaireData();
+      if (!authUser) {
+        storageService.clearInventaireData();
+      }
       return;
     }
     if (authUser.mustChangePassword) return;
     let cancelled = false;
-    let delayedTimer: ReturnType<typeof setTimeout> | null = null;
 
     storageService.loadInventaireData().then((cached) => {
-      if (!cancelled && cached && Array.isArray(cached.items) && cached.items.length > 0) {
+      if (!cancelled && !inventaireServerLoadedRef.current && cached && Array.isArray(cached.items) && cached.items.length > 0) {
         setInventaireData({ ...cached, items: cached.items.map(computeInventaireStatutFrigo) });
       }
     });
 
-    if (activeTab === 'pInventaire') {
-      syncInventaireFromServer(false);
-    } else {
-      delayedTimer = setTimeout(() => {
-        if (!cancelled) syncInventaireFromServer(false);
-      }, 1600);
-    }
-
     return () => {
       cancelled = true;
-      if (delayedTimer) clearTimeout(delayedTimer);
-      if (inventaireAbortRef.current) {
-        inventaireAbortRef.current.abort();
-      }
     };
-  }, [authUser, canAccessInventaire, syncInventaireFromServer]);
+  }, [authUser, canAccessInventaire]);
 
-  // Relance automatique si l'utilisateur bascule sur Inventaire alors que les données sont encore vides
+  // Chargement à la demande lorsque l'utilisateur ouvre ou revient sur Inventaire
   useEffect(() => {
-    if (
-      activeTab === 'pInventaire' &&
-      authUser &&
-      !authUser.mustChangePassword &&
-      canAccessInventaire &&
-      !isSyncingInventaire &&
-      !inventaireError &&
-      inventaireData.items.length === 0
-    ) {
+    if (activeTab !== 'pInventaire' || !authUser || authUser.mustChangePassword || !canAccessInventaire) return;
+    if (isSyncingInventaire || inventaireError) return;
+    const isEmpty = inventaireData.items.length === 0;
+    const lastTs = lastTabSyncAtRef.current.pInventaire || 0;
+    const isStale = Date.now() - lastTs > 5 * 60 * 1000;
+    if ((!hasFetchedInventaireRef.current && isEmpty) || isStale) {
       syncInventaireFromServer(false);
     }
   }, [
@@ -820,213 +891,269 @@ export default function App() {
     syncInventaireFromServer
   ]);
 
-  // Chargement des données : IndexedDB + /api/sync-drive uniquement (aucun CSV/XLSX statique parallèle)
+  // Synchronisation Overview (Tâches) avec ETag 304
+  const syncOverviewFromServer = useCallback(async (showFeedback = false) => {
+    if (!authUser || authUser.mustChangePassword) return;
+    if (!authUser.isAdmin && !authUser.allowedModules.includes('pOverview')) return;
+
+    if (overviewAbortRef.current) {
+      overviewAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    overviewAbortRef.current = controller;
+
+    setIsSyncingOverview(true);
+    setOverviewError(null);
+    try {
+      const storedTasksId = authUser.isAdmin && showFeedback ? storageService.loadTasksFileId() : '';
+      const baseEndpoint = storedTasksId
+        ? `/api/sync-drive?type=overview&tasksFileId=${encodeURIComponent(storedTasksId)}`
+        : '/api/sync-drive?type=overview';
+      const url = showFeedback ? `${baseEndpoint}&force=1` : baseEndpoint;
+      const headers: Record<string, string> = {};
+      if (!showFeedback && tasksLenRef.current > 0) {
+        const savedEtag = storageService.loadSyncEtag('overview');
+        if (savedEtag) headers['If-None-Match'] = savedEtag;
+      }
+
+      const res = await fetch(url, {
+        credentials: 'include',
+        headers,
+        signal: controller.signal
+      });
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      lastTabSyncAtRef.current.pOverview = Date.now();
+      if (res.status === 304) {
+        setOverviewError(null);
+        return;
+      }
+      const data = await parseJsonSafe(res);
+      if (controller.signal.aborted) return;
+      if (!res.ok || !data?.success) {
+        const msg = data?._parseError
+          ? `Réponse invalide lors de la synchronisation des tâches (${res.status}).`
+          : (data?.error || `Erreur sync overview (${res.status})`);
+        throw new Error(msg);
+      }
+      const etag = res.headers.get('ETag');
+      if (etag) storageService.saveSyncEtag('overview', etag);
+      setOverviewError(null);
+      if (data.tasks) {
+        const computed = computeTaskFields(data.tasks);
+        setTasks(computed);
+        storageService.saveTasks(computed).catch(() => {});
+        if (data.maj) {
+          setLastMaj(data.maj);
+          storageService.saveLastMaj(data.maj);
+        }
+        if (showFeedback) {
+          showSyncFeedback({
+            type: 'success',
+            message: `Synchronisation réussie : ${data.tasks.length.toLocaleString('fr-FR')} tâches chargées.`
+          });
+        }
+      }
+      if (overviewBgTimerRef.current) {
+        clearTimeout(overviewBgTimerRef.current);
+        overviewBgTimerRef.current = null;
+      }
+      if (data.backgroundRefreshing && !showFeedback && overviewBgRetryCountRef.current < 1) {
+        overviewBgRetryCountRef.current += 1;
+        overviewBgTimerRef.current = setTimeout(() => {
+          syncOverviewFromServer(false);
+        }, 7000);
+      } else if (!data.backgroundRefreshing) {
+        overviewBgRetryCountRef.current = 0;
+      }
+    } catch (e: any) {
+      if (e?.name === 'AbortError' || controller.signal.aborted) return;
+      const errMsg = e?.message || 'Erreur lors de la synchronisation des tâches.';
+      setOverviewError(errMsg);
+      if (showFeedback) {
+        showSyncFeedback({ type: 'error', message: `Échec de synchronisation : ${errMsg}` }, 10000);
+      }
+    } finally {
+      if (overviewAbortRef.current === controller) {
+        overviewAbortRef.current = null;
+        setIsSyncingOverview(false);
+      }
+    }
+  }, [authUser, showSyncFeedback, handleSessionExpired]);
+
+  // Synchronisation Frigos avec ETag 304
+  const syncFrigosFromServer = useCallback(async (showFeedback = false) => {
+    if (!authUser || authUser.mustChangePassword) return;
+    if (!authUser.isAdmin && !authUser.allowedModules.includes('pFrigos')) return;
+
+    if (frigosAbortRef.current) {
+      frigosAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    frigosAbortRef.current = controller;
+
+    setIsSyncingFrigos(true);
+    setFrigosError(null);
+    try {
+      const url = showFeedback ? '/api/sync-drive?type=frigos&force=1' : '/api/sync-drive?type=frigos';
+      const headers: Record<string, string> = {};
+      if (!showFeedback && frigosLenRef.current > 0) {
+        const savedEtag = storageService.loadSyncEtag('frigos');
+        if (savedEtag) headers['If-None-Match'] = savedEtag;
+      }
+
+      const res = await fetch(url, {
+        credentials: 'include',
+        headers,
+        signal: controller.signal
+      });
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      lastTabSyncAtRef.current.pFrigos = Date.now();
+      if (res.status === 304) {
+        setFrigosError(null);
+        return;
+      }
+      const data = await parseJsonSafe(res);
+      if (controller.signal.aborted) return;
+      if (!res.ok || !data?.success) {
+        const msg = data?._parseError
+          ? `Réponse invalide lors de la synchronisation frigos (${res.status}).`
+          : (data?.error || `Erreur sync frigos (${res.status})`);
+        throw new Error(msg);
+      }
+      const etag = res.headers.get('ETag');
+      if (etag) storageService.saveSyncEtag('frigos', etag);
+      setFrigosError(null);
+      if (data.frigos) {
+        const normData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
+        setFrigoData(normData);
+        storageService.saveFrigos(normData).catch(() => {});
+        if (data.maj) {
+          setLastMaj(data.maj);
+          storageService.saveLastMaj(data.maj);
+        }
+        if (showFeedback) {
+          showSyncFeedback({
+            type: 'success',
+            message: `Synchronisation réussie : ${data.frigos.length.toLocaleString('fr-FR')} frigos chargés.`
+          });
+        }
+      }
+      if (frigosBgTimerRef.current) {
+        clearTimeout(frigosBgTimerRef.current);
+        frigosBgTimerRef.current = null;
+      }
+      if (data.backgroundRefreshing && !showFeedback && frigosBgRetryCountRef.current < 1) {
+        frigosBgRetryCountRef.current += 1;
+        frigosBgTimerRef.current = setTimeout(() => {
+          syncFrigosFromServer(false);
+        }, 7000);
+      } else if (!data.backgroundRefreshing) {
+        frigosBgRetryCountRef.current = 0;
+      }
+    } catch (e: any) {
+      if (e?.name === 'AbortError' || controller.signal.aborted) return;
+      const errMsg = e?.message || 'Erreur lors de la synchronisation des frigos.';
+      setFrigosError(errMsg);
+      if (showFeedback) {
+        showSyncFeedback({ type: 'error', message: `Échec de synchronisation : ${errMsg}` }, 10000);
+      }
+    } finally {
+      if (frigosAbortRef.current === controller) {
+        frigosAbortRef.current = null;
+        setIsSyncingFrigos(false);
+      }
+    }
+  }, [authUser, showSyncFeedback, handleSessionExpired]);
+
+  // Hydratation IndexedDB (uniquement pour les modules autorisés) + synchro périodique de l'onglet actif
   useEffect(() => {
     if (!authUser || authUser.mustChangePassword) return;
 
     let cancelled = false;
-    let syncInterval: ReturnType<typeof setInterval> | null = null;
-    let overviewBgTimer: ReturnType<typeof setTimeout> | null = null;
-    let frigosBgTimer: ReturnType<typeof setTimeout> | null = null;
-    let deferredFrigosTimer: ReturnType<typeof setTimeout> | null = null;
-    let visibilityHandler: (() => void) | null = null;
-    let overviewAbort: AbortController | null = null;
-    let frigosAbort: AbortController | null = null;
+    const allowOverview = Boolean(authUser.isAdmin || authUser.allowedModules.includes('pOverview'));
+    const allowFrigos = Boolean(authUser.isAdmin || authUser.allowedModules.includes('pFrigos'));
 
-    async function loadSavedData() {
+    async function hydrateAuthorizedCaches() {
       try {
         const [savedTasks, savedFrigos] = await Promise.all([
-          storageService.loadTasks(),
-          storageService.loadFrigos()
+          allowOverview ? storageService.loadTasks() : Promise.resolve(null),
+          allowFrigos ? storageService.loadFrigos() : Promise.resolve(null)
         ]);
 
-        if (!cancelled && savedTasks && savedTasks.length > 0) {
+        if (!cancelled && savedTasks && savedTasks.length > 0 && tasksLenRef.current === 0) {
           setTasks(computeTaskFields(savedTasks));
         }
-
-        if (!cancelled && savedFrigos && savedFrigos.frigos && savedFrigos.frigos.length > 0) {
+        if (!cancelled && savedFrigos && savedFrigos.frigos && savedFrigos.frigos.length > 0 && frigosLenRef.current === 0) {
           setFrigoData({ ...savedFrigos, frigos: savedFrigos.frigos.map(normalizeFrigo) });
         }
 
         const maj = storageService.loadLastMaj();
         if (!cancelled && maj) setLastMaj(maj);
-
-        let lastSyncTime = Date.now();
-        let overviewBgCount = 0;
-        let frigosBgCount = 0;
-
-        const syncOverview = () => {
-          if (cancelled) return;
-          if (overviewAbort) overviewAbort.abort();
-          const controller = new AbortController();
-          overviewAbort = controller;
-          lastSyncTime = Date.now();
-
-          setIsSyncingOverview(true);
-          setOverviewError(null);
-          fetch(`/api/sync-drive?type=overview&_t=${Date.now()}`, {
-            credentials: 'include',
-            signal: controller.signal
-          })
-            .then(async (res) => {
-              if (res.status === 401) {
-                handleSessionExpired();
-                const authErr = new Error('Authentification requise');
-                authErr.name = 'AbortError';
-                throw authErr;
-              }
-              const data = await parseJsonSafe(res);
-              if (controller.signal.aborted) {
-                const abortErr = new Error('Aborted');
-                abortErr.name = 'AbortError';
-                throw abortErr;
-              }
-              if (!res.ok || !data?.success) {
-                const msg = data?._parseError
-                  ? `Réponse invalide lors de la synchronisation des tâches (${res.status}).`
-                  : (data?.error || `Erreur sync overview (${res.status})`);
-                throw new Error(msg);
-              }
-              return data;
-            })
-            .then((data) => {
-              if (cancelled || controller.signal.aborted) return;
-              setOverviewError(null);
-              if (data.tasks) {
-                const computed = computeTaskFields(data.tasks);
-                setTasks(computed);
-                storageService.saveTasks(computed);
-                if (data.maj) {
-                  setLastMaj(data.maj);
-                  storageService.saveLastMaj(data.maj);
-                }
-              }
-              if (data.backgroundRefreshing && overviewBgCount < 1) {
-                overviewBgCount += 1;
-                if (overviewBgTimer) clearTimeout(overviewBgTimer);
-                overviewBgTimer = setTimeout(() => {
-                  if (!cancelled) syncOverview();
-                }, 6000);
-              }
-            })
-            .catch((e) => {
-              if (e?.name !== 'AbortError' && !controller.signal.aborted && !cancelled) {
-                console.warn('Auto-sync tasks error:', e);
-                setOverviewError(e?.message || 'Erreur lors de la synchronisation des tâches.');
-              }
-            })
-            .finally(() => {
-              if (!cancelled) setIsSyncingOverview(false);
-            });
-        };
-
-        const syncFrigos = () => {
-          if (cancelled) return;
-          if (frigosAbort) frigosAbort.abort();
-          const controller = new AbortController();
-          frigosAbort = controller;
-          lastSyncTime = Date.now();
-
-          setIsSyncingFrigos(true);
-          setFrigosError(null);
-          fetch(`/api/sync-drive?type=frigos&_t=${Date.now()}`, {
-            credentials: 'include',
-            signal: controller.signal
-          })
-            .then(async (res) => {
-              if (res.status === 401) {
-                handleSessionExpired();
-                const authErr = new Error('Authentification requise');
-                authErr.name = 'AbortError';
-                throw authErr;
-              }
-              const data = await parseJsonSafe(res);
-              if (controller.signal.aborted) {
-                const abortErr = new Error('Aborted');
-                abortErr.name = 'AbortError';
-                throw abortErr;
-              }
-              if (!res.ok || !data?.success) {
-                const msg = data?._parseError
-                  ? `Réponse invalide lors de la synchronisation frigos (${res.status}).`
-                  : (data?.error || `Erreur sync frigos (${res.status})`);
-                throw new Error(msg);
-              }
-              return data;
-            })
-            .then((data) => {
-              if (cancelled || controller.signal.aborted) return;
-              setFrigosError(null);
-              if (data.frigos) {
-                const normData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
-                setFrigoData(normData);
-                storageService.saveFrigos(normData);
-              }
-              if (data.backgroundRefreshing && frigosBgCount < 1) {
-                frigosBgCount += 1;
-                if (frigosBgTimer) clearTimeout(frigosBgTimer);
-                frigosBgTimer = setTimeout(() => {
-                  if (!cancelled) syncFrigos();
-                }, 6000);
-              }
-            })
-            .catch((e) => {
-              if (e?.name !== 'AbortError' && !controller.signal.aborted && !cancelled) {
-                console.warn('Auto-sync frigos error:', e);
-                setFrigosError(e?.message || 'Erreur lors de la synchronisation des frigos.');
-              }
-            })
-            .finally(() => {
-              if (!cancelled) setIsSyncingFrigos(false);
-            });
-        };
-
-        const runAutoSync = (force = false) => {
-          if (cancelled) return;
-          if (!force && typeof document !== 'undefined' && document.hidden) {
-            return;
-          }
-          const allowOverview = Boolean(authUser?.isAdmin || authUser?.allowedModules.includes('pOverview'));
-          const allowFrigos = Boolean(authUser?.isAdmin || authUser?.allowedModules.includes('pFrigos'));
-          // Charger d'abord les tâches, puis décaler frigos pour éviter de saturer mobile/serveur au démarrage
-          if (allowOverview) {
-            syncOverview();
-          }
-          if (allowFrigos) {
-            if (deferredFrigosTimer) clearTimeout(deferredFrigosTimer);
-            deferredFrigosTimer = setTimeout(() => {
-              if (!cancelled) syncFrigos();
-            }, allowOverview ? 900 : 0);
-          }
-        };
-
-        runAutoSync(true);
-        syncInterval = setInterval(() => runAutoSync(false), 5 * 60 * 1000);
-
-        visibilityHandler = () => {
-          if (!document.hidden && Date.now() - lastSyncTime > 5 * 60 * 1000) {
-            runAutoSync(true);
-          }
-        };
-        document.addEventListener('visibilitychange', visibilityHandler);
       } catch (e) {
-        console.warn('Erreur chargement données:', e);
+        console.warn('Erreur hydratation cache:', e);
       }
     }
 
-    loadSavedData();
+    hydrateAuthorizedCaches();
+
+    const syncCurrentActiveTab = () => {
+      if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
+      const curTab = activeTabRef.current;
+      if (curTab === 'pOverview' && allowOverview) {
+        void syncOverviewFromServer(false);
+      } else if (curTab === 'pFrigos' && allowFrigos) {
+        void syncFrigosFromServer(false);
+      } else if (curTab === 'pVisites' && canAccessVisites) {
+        void syncVisitesFromServer(false);
+      } else if (curTab === 'pInventaire' && canAccessInventaire) {
+        void syncInventaireFromServer(false);
+      }
+    };
+
+    const syncInterval = setInterval(syncCurrentActiveTab, 5 * 60 * 1000);
+
+    const visibilityHandler = () => {
+      if (document.hidden) return;
+      const curTab = activeTabRef.current;
+      const lastTs = lastTabSyncAtRef.current[curTab] || 0;
+      if (Date.now() - lastTs > 5 * 60 * 1000) {
+        syncCurrentActiveTab();
+      }
+    };
+    document.addEventListener('visibilitychange', visibilityHandler);
 
     return () => {
       cancelled = true;
-      if (syncInterval) clearInterval(syncInterval);
-      if (overviewBgTimer) clearTimeout(overviewBgTimer);
-      if (frigosBgTimer) clearTimeout(frigosBgTimer);
-      if (deferredFrigosTimer) clearTimeout(deferredFrigosTimer);
-      if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
-      if (overviewAbort) overviewAbort.abort();
-      if (frigosAbort) frigosAbort.abort();
+      clearInterval(syncInterval);
+      document.removeEventListener('visibilitychange', visibilityHandler);
+      if (overviewAbortRef.current) overviewAbortRef.current.abort();
+      if (frigosAbortRef.current) frigosAbortRef.current.abort();
     };
-  }, [authUser, handleSessionExpired]);
+  }, [authUser, canAccessVisites, canAccessInventaire, syncOverviewFromServer, syncFrigosFromServer, syncVisitesFromServer, syncInventaireFromServer]);
+
+  // Chargement à la demande quand l'utilisateur ouvre ou bascule sur Tâches / Frigos
+  useEffect(() => {
+    if (!authUser || authUser.mustChangePassword) return;
+    if (activeTab === 'pOverview') {
+      if (!authUser.isAdmin && !authUser.allowedModules.includes('pOverview')) return;
+      const lastTs = lastTabSyncAtRef.current.pOverview || 0;
+      if (tasks.length === 0 || Date.now() - lastTs > 5 * 60 * 1000) {
+        void syncOverviewFromServer(false);
+      }
+    } else if (activeTab === 'pFrigos') {
+      if (!authUser.isAdmin && !authUser.allowedModules.includes('pFrigos')) return;
+      const lastTs = lastTabSyncAtRef.current.pFrigos || 0;
+      if (frigoData.frigos.length === 0 || Date.now() - lastTs > 5 * 60 * 1000) {
+        void syncFrigosFromServer(false);
+      }
+    }
+  }, [activeTab, authUser, tasks.length, frigoData.frigos.length, syncOverviewFromServer, syncFrigosFromServer]);
 
   // ==========================================
   // ISOLATION DES DONNÉES PAR ACCÈS (SCOPED DATA)
@@ -1398,76 +1525,13 @@ export default function App() {
       await syncInventaireFromServer(true);
       return;
     }
-
-    if (refreshAbortRef.current) {
-      refreshAbortRef.current.abort();
+    if (activeTab === 'pOverview') {
+      await syncOverviewFromServer(true);
+      return;
     }
-    const controller = new AbortController();
-    refreshAbortRef.current = controller;
-
-    setIsSyncingDrive(true);
-    setSyncFeedback(null);
-    try {
-      let endpoint = '/api/sync-drive?type=frigos&force=1';
-
-      if (activeTab === 'pOverview') {
-        const storedTasksId = isAdmin ? storageService.loadTasksFileId() : '';
-        endpoint = storedTasksId
-          ? `/api/sync-drive?type=overview&force=1&tasksFileId=${encodeURIComponent(storedTasksId)}`
-          : '/api/sync-drive?type=overview&force=1';
-      }
-
-      const res = await fetch(`${endpoint}&_t=${Date.now()}`, {
-        credentials: 'include',
-        signal: controller.signal
-      });
-      const data = await parseJsonSafe(res);
-
-      if (res.status === 401) {
-        handleSessionExpired();
-        return;
-      }
-
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || `Erreur lors de la lecture des données (${res.status}).`);
-      }
-
-      if (data.type === 'tasks' && data.tasks) {
-        const computed = computeTaskFields(data.tasks);
-        setTasks(computed);
-        storageService.saveTasks(computed).catch(() => {});
-        showSyncFeedback({
-          type: 'success',
-          message: `Synchronisation réussie : ${data.tasks.length.toLocaleString('fr-FR')} tâches chargées.`
-        });
-      } else if (data.type === 'frigos' && data.frigos) {
-        const newFrzData = { frigos: data.frigos.map(normalizeFrigo), maj: data.maj };
-        setFrigoData(newFrzData);
-        storageService.saveFrigos(newFrzData).catch(() => {});
-        showSyncFeedback({
-          type: 'success',
-          message: `Synchronisation réussie : ${data.frigos.length.toLocaleString('fr-FR')} frigos chargés.`
-        });
-      }
-
-      if (data.maj) {
-        setLastMaj(data.maj);
-        storageService.saveLastMaj(data.maj);
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') return;
-      showSyncFeedback(
-        {
-          type: 'error',
-          message: `Échec de synchronisation : ${err?.message || 'Serveur inaccessible.'}`
-        },
-        10000
-      );
-    } finally {
-      if (refreshAbortRef.current === controller) {
-        refreshAbortRef.current = null;
-      }
-      setIsSyncingDrive(false);
+    if (activeTab === 'pFrigos') {
+      await syncFrigosFromServer(true);
+      return;
     }
   };
 

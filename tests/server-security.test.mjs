@@ -19,6 +19,7 @@ const forbiddenCode = extractServerCode('function hasForbiddenKeys(', '\n// ====
 const normalizeCode = extractServerCode('function norm(', '\nconst FRZ_CHAMPS');
 const csvCode = extractServerCode('function parseCsvMatrix(', '\nlet xlsxParseQueue');
 const cryptoHelpersCode = extractServerCode('function signHmac(', '\nfunction getAuthenticatedUserFromRequest');
+const etagHelpersCode = extractServerCode('function buildScopedEtag(', '\nfunction sendSyncPayloadWithETag');
 
 const runtimeFactory = new Function(
   'crypto',
@@ -35,6 +36,7 @@ const runtimeFactory = new Function(
   ${normalizeCode}
   ${csvCode}
   ${cryptoHelpersCode}
+  ${etagHelpersCode}
   return {
     hasForbiddenKeys,
     cleCode,
@@ -46,7 +48,9 @@ const runtimeFactory = new Function(
     createMagicToken,
     verifyMagicToken,
     hashPasswordScrypt,
-    verifyScryptHash
+    verifyScryptHash,
+    buildScopedEtag,
+    isIfNoneMatchHit
   };
   `
 );
@@ -114,4 +118,31 @@ test('session & magic tokens enforce HMAC signature, tokenVersion revocation, an
   assert.equal(srv.verifySessionToken(sessionTok), null);
   const freshSession = srv.createSessionToken('Yosra.Dallegi@vilavi.tn');
   assert.deepEqual(srv.verifySessionToken(freshSession), { email: 'yosra.dallegi@vilavi.tn' });
+});
+
+test('buildScopedEtag and isIfNoneMatchHit isolate users and handle strong/weak ETags', () => {
+  const userA = {
+    email: 'yosra.dallegi@vilavi.tn',
+    role: 'ADMIN',
+    isGlobalManager: true,
+    allowedModules: ['pOverview', 'pFrigos', 'pVisites', 'pInventaire']
+  };
+  const userB = {
+    email: 'mohamed.jouini@vilavi.tn',
+    role: 'CDZ',
+    isGlobalManager: false,
+    allowedModules: ['pOverview', 'pFrigos']
+  };
+
+  const etagA = srv.buildScopedEtag('hash123', userA, 'live');
+  const etagB = srv.buildScopedEtag('hash123', userB, 'live');
+  assert.ok(etagA.startsWith('"') && etagA.endsWith('"'));
+  assert.notEqual(etagA, etagB);
+  assert.notEqual(etagA, srv.buildScopedEtag('hash123', userA, 'warm'));
+
+  assert.equal(srv.isIfNoneMatchHit({ headers: { 'if-none-match': etagA } }, etagA), true);
+  assert.equal(srv.isIfNoneMatchHit({ headers: { 'if-none-match': `W/${etagA}` } }, etagA), true);
+  assert.equal(srv.isIfNoneMatchHit({ headers: { 'if-none-match': `"other", ${etagA}` } }, etagA), true);
+  assert.equal(srv.isIfNoneMatchHit({ headers: { 'if-none-match': etagB } }, etagA), false);
+  assert.equal(srv.isIfNoneMatchHit({ headers: {} }, etagA), false);
 });

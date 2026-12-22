@@ -73,3 +73,38 @@ test('Unknown users are rejected by isKnownUser', () => {
   assert.equal(rbac.isKnownUser(''), false);
   assert.equal(rbac.isKnownUser('mohamed.jouini@vilavi.tn'), true);
 });
+
+test('ahmed.trabelsi is strictly isolated from CHOKRI ZGHIDI (PRV01) and vice versa', () => {
+  const ahmed = rbac.buildAuthUser('ahmed.trabelsi@vilavi.tn');
+  const chokri = rbac.buildAuthUser('chokri.zghidi@vilavi.tn');
+
+  assert.equal(ahmed.isAdmin, false);
+  assert.equal(ahmed.isGlobalManager, false);
+  assert.equal(chokri.isAdmin, false);
+
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'ZGHIDI CHOKRI' }, ahmed),
+    false
+  );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'CHOKRI ZGHIDI' }, ahmed),
+    false
+  );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'AHMED TRABELSI' }, ahmed),
+    true
+  );
+
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'ZGHIDI CHOKRI' }, chokri),
+    true
+  );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'CHOKRI ZGHIDI' }, chokri),
+    true
+  );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'AHMED TRABELSI' }, chokri),
+    false
+  );
+});
