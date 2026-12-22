@@ -107,4 +107,16 @@ test('ahmed.trabelsi is strictly isolated from CHOKRI ZGHIDI (PRV01) and vice ve
     rbac.isRecordAuthorizedForUser({ chefZone: 'MOURAD HASNAOUI', superviseur: 'AHMED TRABELSI' }, chokri),
     false
   );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'JOUINI MOHAMED', superviseur: 'SLIM OUERGHEMMI' }, ahmed),
+    false
+  );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'JOUINI MOHAMED', superviseur: 'PRV01' }, ahmed),
+    false
+  );
+  assert.equal(
+    rbac.isRecordAuthorizedForUser({ chefZone: 'JOUINI MOHAMED', superviseur: 'PRV04' }, ahmed),
+    false
+  );
 });

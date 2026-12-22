@@ -334,8 +334,7 @@ const SUPERVISOR_PROFILES                      = [
     nom: 'AHMED TRABELSI',
     cdzEmail: 'mohamed.jouini@vilavi.tn',
     cdzName: 'JOUINI MOHAMED',
-    nomVariants: ['AHMED TRABELSI', 'TRABELSI AHMED', 'AHMED TRABELSI_BIS', 'SLIM OUERGHEMMI'],
-    codesPrv: ['PRV01', 'PRV04']
+    nomVariants: ['AHMED TRABELSI', 'TRABELSI AHMED', 'AHMED TRABELSI_BIS']
   },
   {
     email: 'aymen.amdouni@vilavi.tn',

@@ -41,16 +41,12 @@ export const CDZ_LIST: CdzProfile[] = [
     ],
     prvs: [
       { code: 'PRV03', nom: 'DHIA MANAI' },
-      { code: 'PRV06', nom: '' },
-      { code: 'PRV01', nom: 'CHOKRI ZGHIDI' },
-      { code: 'PRV04', nom: 'SLIM OUERGHEMMI' }
+      { code: 'PRV06', nom: '' }
     ],
     members: [
       { email: 'mohamed.jouini@vilavi.tn', nom: 'JOUINI MOHAMED', role: 'CDZ', codePrv: '' },
       { email: 'ahmed.trabelsi@vilavi.tn', nom: 'AHMED TRABELSI', role: 'SUP', codePrv: '' },
       { email: 'dhia.manai@vilavi.tn', nom: 'DHIA MANAI', role: 'PRV', codePrv: 'PRV03' },
-      { email: 'ahmed.trabelsi@vilavi.tn', nom: 'CHOKRI ZGHIDI', role: 'PRV', codePrv: 'PRV01' },
-      { email: 'ahmed.trabelsi@vilavi.tn', nom: 'SLIM OUERGHEMMI', role: 'PRV', codePrv: 'PRV04' },
       { email: 'aymen.amdouni@vilavi.tn', nom: 'AMDOUNI AYMEN', role: 'SUP', codePrv: '' },
       { email: 'seif.ayari@vilavi.tn', nom: 'SAIF AYARI', role: 'SUP', codePrv: '' },
       { email: 'issam.saidi@vilavi.tn', nom: 'ISSAM SAIDI_BIS', role: 'SUP', codePrv: '' },
@@ -478,8 +474,6 @@ export const ALL_COLLABORATORS: Collaborateur[] = [
 
   // Prévendeurs
   { email: 'dhia.manai@vilavi.tn', nom: 'DHIA MANAI (PRV03)', role: 'PRV' },
-  { email: 'ahmed.trabelsi@vilavi.tn', nom: 'CHOKRI ZGHIDI (PRV01)', role: 'PRV' },
-  { email: 'ahmed.trabelsi@vilavi.tn', nom: 'SLIM OUERGHEMMI (PRV04)', role: 'PRV' },
 
   // Direction & Managers
   { email: 'yosra.dallegi@vilavi.tn', nom: 'Yosra Dallegi', role: 'Direction' },
