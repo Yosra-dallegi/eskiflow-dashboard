@@ -17,7 +17,7 @@ import {
   getCdzForSupervisor
 } from './data/cdzHierarchy';
 import {
-  fetchCurrentSession,
+  fetchAuthState,
   loginWithToken,
   logoutSession
 } from './services/authService';
@@ -141,6 +141,7 @@ export default function App() {
 
   // Authentification serveur (cookie HttpOnly + jeton signé ?token=...)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState<boolean>(false);
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(true);
   const [initialLoginEmail, setInitialLoginEmail] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -338,11 +339,24 @@ export default function App() {
       try {
         const params = new URLSearchParams(window.location.search);
         const token = params.get('token');
+        const oauthError = params.get('auth_error');
         const urlUser = params.get('user') || params.get('login') || params.get('auth') || params.get('email');
 
         // ?user= pré-remplit uniquement l'email de connexion (jamais d'auto-login)
         if (urlUser && urlUser.trim()) {
           setInitialLoginEmail(urlUser.trim().toLowerCase());
+        }
+
+        if (oauthError && oauthError.trim()) {
+          try {
+            params.delete('auth_error');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+          } catch {}
+          if (!cancelled) {
+            setAuthError(oauthError.trim());
+          }
         }
 
         if (token && token.trim()) {
@@ -358,15 +372,18 @@ export default function App() {
           if (!cancelled) {
             if (result.ok && result.user) {
               applyAuthenticatedUser(result.user);
-              return;
+            } else {
+              setAuthError(result.error || "Le lien d'accès est invalide ou expiré. Veuillez vous connecter.");
             }
-            setAuthError(result.error || "Le lien d'accès est invalide ou expiré. Veuillez vous connecter.");
           }
         }
 
-        const existingUser = await fetchCurrentSession();
-        if (!cancelled && existingUser) {
-          applyAuthenticatedUser(existingUser);
+        const authState = await fetchAuthState();
+        if (!cancelled) {
+          setGoogleOAuthEnabled(authState.googleOAuthEnabled);
+          if (authState.user) {
+            applyAuthenticatedUser(authState.user);
+          }
         }
       } catch {
         // Reste sur LoginScreen
@@ -1594,6 +1611,7 @@ export default function App() {
         onLoginSuccess={applyAuthenticatedUser}
         initialEmail={initialLoginEmail}
         initialError={authError}
+        googleEnabled={googleOAuthEnabled}
       />
     );
   }

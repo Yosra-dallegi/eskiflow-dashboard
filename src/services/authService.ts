@@ -13,6 +13,11 @@ export interface AuthResult {
   error?: string;
 }
 
+export interface AuthState {
+  user: AuthUser | null;
+  googleOAuthEnabled: boolean;
+}
+
 const customEmailsCache = new Set<string>();
 
 function normalizeEmail(email: string): string {
@@ -92,9 +97,9 @@ export async function loginWithToken(token: string): Promise<AuthResult> {
 }
 
 /**
- * Récupère la session active depuis le serveur (/api/auth/me).
+ * Récupère l'état d'authentification et la configuration OAuth (/api/auth/me).
  */
-export async function fetchCurrentSession(): Promise<AuthUser | null> {
+export async function fetchAuthState(): Promise<AuthState> {
   try {
     const res = await fetch('/api/auth/me', {
       cache: 'no-store',
@@ -103,15 +108,23 @@ export async function fetchCurrentSession(): Promise<AuthUser | null> {
         ? AbortSignal.timeout(8000)
         : undefined
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { user: null, googleOAuthEnabled: false };
     const data = await safeJson(res);
-    if (data?.authenticated && data?.user) {
-      return data.user as AuthUser;
-    }
-    return null;
+    return {
+      user: data?.authenticated && data?.user ? (data.user as AuthUser) : null,
+      googleOAuthEnabled: Boolean(data?.googleOAuthEnabled)
+    };
   } catch {
-    return null;
+    return { user: null, googleOAuthEnabled: false };
   }
+}
+
+/**
+ * Récupère la session active depuis le serveur (/api/auth/me).
+ */
+export async function fetchCurrentSession(): Promise<AuthUser | null> {
+  const state = await fetchAuthState();
+  return state.user;
 }
 
 /**

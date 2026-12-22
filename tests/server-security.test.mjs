@@ -44,7 +44,11 @@ const runtimeFactory = new Function(
     num,
     parseCsvMatrix,
     createSessionToken,
+    verifySessionTokenWithMeta,
     verifySessionToken,
+    createGoogleOAuthTxToken,
+    verifyGoogleOAuthTxToken,
+    isAllowedGoogleWorkspaceEmail,
     createMagicToken,
     verifyMagicToken,
     hashPasswordScrypt,
@@ -145,4 +149,28 @@ test('buildScopedEtag and isIfNoneMatchHit isolate users and handle strong/weak 
   assert.equal(srv.isIfNoneMatchHit({ headers: { 'if-none-match': `"other", ${etagA}` } }, etagA), true);
   assert.equal(srv.isIfNoneMatchHit({ headers: { 'if-none-match': etagB } }, etagA), false);
   assert.equal(srv.isIfNoneMatchHit({ headers: {} }, etagA), false);
+});
+
+test('Google OAuth PKCE tx token and workspace email allowlist validate integrity and restrict domain', () => {
+  const tx = srv.createGoogleOAuthTxToken('state-abc-123', 'verifier-xyz-456');
+  assert.deepEqual(srv.verifyGoogleOAuthTxToken(tx), {
+    state: 'state-abc-123',
+    codeVerifier: 'verifier-xyz-456'
+  });
+
+  const [payloadPart] = tx.split('.');
+  assert.equal(srv.verifyGoogleOAuthTxToken(`${payloadPart}.tampered`), null);
+  assert.equal(srv.verifyGoogleOAuthTxToken('malformed'), null);
+
+  const googleSess = srv.createSessionToken('Yosra.Dallegi@vilavi.tn', 'google');
+  assert.deepEqual(srv.verifySessionTokenWithMeta(googleSess), {
+    email: 'yosra.dallegi@vilavi.tn',
+    authMethod: 'google'
+  });
+  assert.deepEqual(srv.verifySessionToken(googleSess), { email: 'yosra.dallegi@vilavi.tn' });
+
+  const checkKnown = (em) => em === 'mohamed.jouini@vilavi.tn';
+  assert.equal(srv.isAllowedGoogleWorkspaceEmail('Mohamed.Jouini@vilavi.tn', checkKnown), true);
+  assert.equal(srv.isAllowedGoogleWorkspaceEmail('intrus@vilavi.tn', checkKnown), false);
+  assert.equal(srv.isAllowedGoogleWorkspaceEmail('user@gmail.com', () => true), false);
 });

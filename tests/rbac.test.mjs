@@ -120,3 +120,12 @@ test('ahmed.trabelsi is strictly isolated from CHOKRI ZGHIDI (PRV01) and vice ve
     false
   );
 });
+
+test('Google SSO sessions skip forced initial password change while preserving password fallback check', () => {
+  const googleSup = rbac.buildAuthUser('seif.ayari@vilavi.tn', 'google');
+  const pwdSup = rbac.buildAuthUser('seif.ayari@vilavi.tn', 'password');
+  assert.equal(googleSup.authMethod, 'google');
+  assert.equal(googleSup.mustChangePassword, false);
+  assert.equal(pwdSup.authMethod, 'password');
+  assert.equal(pwdSup.mustChangePassword, true);
+});

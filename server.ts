@@ -172,6 +172,7 @@ interface AuthUser {
   canAccessInventaire?: boolean;
   allowedModules: ModuleKey[];
   mustChangePassword?: boolean;
+  authMethod?: 'google' | 'password';
 }
 
 interface ManagerUser {
@@ -628,7 +629,7 @@ function isKnownUser(emailLower: string): boolean {
   return false;
 }
 
-function buildAuthUser(emailLower: string): AuthUser {
+function buildAuthUser(emailLower: string, authMethod: 'google' | 'password' = 'password'): AuthUser {
   const em = emailLower.trim().toLowerCase();
   const isAdmin = ADMIN_EMAILS.has(em);
   const canAccessVisites = CONFIDENTIEL_VISITE_EMAILS.includes(em);
@@ -682,7 +683,8 @@ function buildAuthUser(emailLower: string): AuthUser {
     canAccessVisites,
     canAccessInventaire,
     allowedModules: Array.from(allowedSet),
-    mustChangePassword: !hasCustomPassword
+    mustChangePassword: authMethod === 'google' ? false : !hasCustomPassword,
+    authMethod
   };
 }
 
@@ -832,16 +834,23 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function createSessionToken(email: string): string {
+function createSessionToken(email: string, authMethod: 'google' | 'password' = 'password'): string {
   const em = email.trim().toLowerCase();
   const now = Date.now();
-  const payload = { typ: 'session', email: em, tv: getUserTokenVersion(em), iat: now, exp: now + SESSION_TTL_MS };
+  const payload = {
+    typ: 'session',
+    email: em,
+    am: authMethod,
+    tv: getUserTokenVersion(em),
+    iat: now,
+    exp: now + SESSION_TTL_MS
+  };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = signHmac(`session:${encoded}`);
   return `${encoded}.${sig}`;
 }
 
-function verifySessionToken(token: string): { email: string } | null {
+function verifySessionTokenWithMeta(token: string): { email: string; authMethod: 'google' | 'password' } | null {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -853,6 +862,7 @@ function verifySessionToken(token: string): { email: string } | null {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
       typ?: string;
       email?: string;
+      am?: string;
       tv?: number;
       exp?: number;
     };
@@ -865,10 +875,68 @@ function verifySessionToken(token: string): { email: string } | null {
     if (typeof parsed.tv === 'number' && parsed.tv !== expectedTv) {
       return null;
     }
-    return { email: em };
+    return {
+      email: em,
+      authMethod: parsed.am === 'google' ? 'google' : 'password'
+    };
   } catch {
     return null;
   }
+}
+
+function verifySessionToken(token: string): { email: string } | null {
+  const verified = verifySessionTokenWithMeta(token);
+  return verified ? { email: verified.email } : null;
+}
+
+const GOOGLE_OAUTH_COOKIE_NAME = 'eskiflow_oauth_tx';
+const GOOGLE_OAUTH_TX_TTL_MS = 10 * 60 * 1000;
+
+function createGoogleOAuthTxToken(state: string, codeVerifier: string): string {
+  const payload = {
+    typ: 'google_oauth_tx',
+    state,
+    cv: codeVerifier,
+    exp: Date.now() + GOOGLE_OAUTH_TX_TTL_MS
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = signHmac(`oauth:${encoded}`);
+  return `${encoded}.${sig}`;
+}
+
+function verifyGoogleOAuthTxToken(token: string): { state: string; codeVerifier: string } | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = signHmac(`oauth:${encoded}`);
+  if (!timingSafeEqualStr(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      typ?: string;
+      state?: string;
+      cv?: string;
+      exp?: number;
+    };
+    if (
+      parsed.typ !== 'google_oauth_tx' ||
+      typeof parsed.state !== 'string' ||
+      typeof parsed.cv !== 'string' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (!parsed.state || !parsed.cv || parsed.exp <= Date.now()) return null;
+    return { state: parsed.state, codeVerifier: parsed.cv };
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedGoogleWorkspaceEmail(email: string, checkKnown: (em: string) => boolean): boolean {
+  const em = String(email || '').trim().toLowerCase();
+  return em.endsWith('@vilavi.tn') && checkKnown(em);
 }
 
 function createMagicToken(email: string): string {
@@ -947,8 +1015,8 @@ function isRequestHttps(req: Request): boolean {
   return proto === 'https';
 }
 
-function setSessionCookie(req: Request, res: Response, email: string): void {
-  const token = createSessionToken(email);
+function setSessionCookie(req: Request, res: Response, email: string, authMethod: 'google' | 'password' = 'password'): void {
+  const token = createSessionToken(email, authMethod);
   const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
@@ -975,6 +1043,35 @@ function clearSessionCookie(req: Request, res: Response): void {
     parts.push('Secure');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function setGoogleOAuthTxCookie(req: Request, res: Response, txToken: string): void {
+  const maxAgeSec = Math.floor(GOOGLE_OAUTH_TX_TTL_MS / 1000);
+  const parts = [
+    `${GOOGLE_OAUTH_COOKIE_NAME}=${encodeURIComponent(txToken)}`,
+    'Path=/api/auth/google',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`
+  ];
+  if (isRequestHttps(req)) {
+    parts.push('Secure');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function clearGoogleOAuthTxCookie(req: Request, res: Response): void {
+  const parts = [
+    `${GOOGLE_OAUTH_COOKIE_NAME}=`,
+    'Path=/api/auth/google',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (isRequestHttps(req)) {
+    parts.push('Secure');
+  }
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 function hashPasswordScrypt(password: string): string {
@@ -1012,9 +1109,9 @@ function getAuthenticatedUserFromRequest(req: Request): AuthUser | null {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[SESSION_COOKIE_NAME];
   if (!rawToken) return null;
-  const verified = verifySessionToken(rawToken);
+  const verified = verifySessionTokenWithMeta(rawToken);
   if (!verified || !isKnownUser(verified.email)) return null;
-  return buildAuthUser(verified.email);
+  return buildAuthUser(verified.email, verified.authMethod);
 }
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -2172,12 +2269,143 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
   return res.json({ success: true });
 });
 
+const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const GOOGLE_CLIENT_SECRET = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+const APP_URL_CONFIGURED = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+
+function isGoogleOAuthConfigured(): boolean {
+  return Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
+}
+
+function getGoogleRedirectUri(req: Request): string {
+  if (/^https?:\/\/[^/\s]+/i.test(APP_URL_CONFIGURED)) {
+    return `${APP_URL_CONFIGURED}/api/auth/google/callback`;
+  }
+  const proto = isRequestHttps(req) ? 'https' : 'http';
+  const host = req.get('host') || `localhost:${PORT}`;
+  return `${proto}://${host}/api/auth/google/callback`;
+}
+
+function redirectWithAuthError(res: Response, message: string): void {
+  res.redirect(302, `/?auth_error=${encodeURIComponent(message)}`);
+}
+
+app.get('/api/auth/google', authStrictLimiter, (req: Request, res: Response) => {
+  if (!isGoogleOAuthConfigured()) {
+    return redirectWithAuthError(res, 'La connexion Google (@vilavi.tn) n’est pas encore configurée sur le serveur.');
+  }
+
+  const state = crypto.randomBytes(24).toString('base64url');
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  const txToken = createGoogleOAuthTxToken(state, codeVerifier);
+  setGoogleOAuthTxCookie(req, res, txToken);
+
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
+  authUrl.searchParams.set('redirect_uri', getGoogleRedirectUri(req));
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('scope', 'openid email profile');
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('code_challenge', codeChallenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+  authUrl.searchParams.set('prompt', 'select_account');
+
+  const rawHint = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+  if (rawHint && rawHint.endsWith('@vilavi.tn')) {
+    authUrl.searchParams.set('login_hint', rawHint);
+  }
+
+  return res.redirect(302, authUrl.toString());
+});
+
+app.get('/api/auth/google/callback', authStrictLimiter, async (req: Request, res: Response) => {
+  clearGoogleOAuthTxCookie(req, res);
+
+  if (!isGoogleOAuthConfigured()) {
+    return redirectWithAuthError(res, 'Connexion Google non configurée sur le serveur.');
+  }
+
+  const errParam = typeof req.query.error === 'string' ? req.query.error.trim() : '';
+  if (errParam) {
+    const msg = errParam === 'access_denied'
+      ? 'Connexion Google annulée.'
+      : 'La connexion Google a échoué. Veuillez réessayer.';
+    return redirectWithAuthError(res, msg);
+  }
+
+  const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+  const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+  const cookies = parseCookies(req.headers.cookie);
+  const tx = verifyGoogleOAuthTxToken(cookies[GOOGLE_OAUTH_COOKIE_NAME] || '');
+
+  if (!code || !state || !tx || !timingSafeEqualStr(state, tx.state)) {
+    return redirectWithAuthError(res, 'Session de connexion Google expirée ou invalide. Veuillez réessayer.');
+  }
+
+  try {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        redirect_uri: getGoogleRedirectUri(req),
+        grant_type: 'authorization_code',
+        code_verifier: tx.codeVerifier
+      }).toString(),
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const tokenData = (await tokenRes.json().catch(() => null)) as {
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+    } | null;
+
+    if (!tokenRes.ok || !tokenData?.access_token) {
+      console.warn('[GoogleOAuth] Échec échange code token:', tokenRes.status, tokenData?.error || '');
+      return redirectWithAuthError(res, 'Impossible de valider votre compte Google. Veuillez réessayer.');
+    }
+
+    const userInfoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      signal: AbortSignal.timeout(10000)
+    });
+    const userInfo = (await userInfoRes.json().catch(() => null)) as {
+      email?: string;
+      email_verified?: boolean;
+    } | null;
+
+    if (!userInfoRes.ok || !userInfo?.email || userInfo.email_verified !== true) {
+      return redirectWithAuthError(res, 'Votre adresse e-mail Google n’est pas vérifiée.');
+    }
+
+    const emailLower = userInfo.email.trim().toLowerCase();
+    if (!isAllowedGoogleWorkspaceEmail(emailLower, isKnownUser)) {
+      return redirectWithAuthError(
+        res,
+        `Le compte ${emailLower} n’est pas autorisé dans Eskiflow. Utilisez votre adresse professionnelle @vilavi.tn enregistrée.`
+      );
+    }
+
+    setSessionCookie(req, res, emailLower, 'google');
+    return res.redirect(302, '/');
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[GoogleOAuth] Erreur callback:', msg);
+    return redirectWithAuthError(res, 'Erreur réseau lors de la connexion Google. Veuillez réessayer.');
+  }
+});
+
 app.get('/api/auth/me', (req: Request, res: Response) => {
+  const googleOAuthEnabled = isGoogleOAuthConfigured();
   const user = getAuthenticatedUserFromRequest(req);
   if (!user) {
-    return res.json({ authenticated: false, user: null });
+    return res.json({ authenticated: false, user: null, googleOAuthEnabled });
   }
-  return res.json({ authenticated: true, user });
+  return res.json({ authenticated: true, user, googleOAuthEnabled });
 });
 
 app.post('/api/auth/magic-token', authStrictLimiter, requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {

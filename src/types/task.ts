@@ -204,6 +204,7 @@ export interface AuthUser {
   canAccessInventaire?: boolean;
   allowedModules: ('pOverview' | 'pFrigos' | 'pVisites' | 'pInventaire')[];
   mustChangePassword?: boolean;
+  authMethod?: 'google' | 'password';
 }
 
 export interface FrigoMouvement {
